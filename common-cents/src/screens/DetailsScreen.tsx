@@ -18,6 +18,7 @@ interface DetailsScreenProps {
   onAdd: () => void;
   budget: number;
   onSaveBudget: (value: number) => void;
+  onEditExpense: (expense: Expense) => void;
   onDeleteExpense: (id: string) => void;
 }
 
@@ -27,6 +28,7 @@ export const DetailsScreen: React.FC<DetailsScreenProps> = ({
   onAdd,
   budget,
   onSaveBudget,
+  onEditExpense,
   onDeleteExpense,
 }) => {
   const total = expenses.reduce((sum, e) => sum + e.amount, 0);
@@ -113,7 +115,12 @@ export const DetailsScreen: React.FC<DetailsScreenProps> = ({
         </Text>
       ) : (
         filteredExpenses.map((e) => (
-          <ExpenseRow key={e.id} expense={e} onDelete={onDeleteExpense} />
+          <ExpenseRow
+            key={e.id}
+            expense={e}
+            onEdit={onEditExpense}
+            onDelete={onDeleteExpense}
+          />
         ))
       )}
     </ScrollView>

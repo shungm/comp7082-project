@@ -52,7 +52,7 @@ export const initDatabase = () => {
       PRIMARY KEY (expense_id, username)
     );
 
-      CREATE TABLE IF NOT EXISTS merchant_categories (
+    CREATE TABLE IF NOT EXISTS merchant_categories (
       username TEXT NOT NULL,
       merchant TEXT NOT NULL,
       category TEXT NOT NULL,
@@ -60,7 +60,6 @@ export const initDatabase = () => {
     );
   `);
 
-  // Ensure is_settlement column exists if upgrading an existing table
   try {
     db.execSync(
       'ALTER TABLE expenses ADD COLUMN is_settlement INTEGER DEFAULT 0;'
@@ -69,7 +68,6 @@ export const initDatabase = () => {
     // Column already exists
   }
 
-  // Seed default test accounts only (hardcoded Roommates group removed)
   db.runSync(
     'INSERT OR IGNORE INTO users (id, username, password) VALUES (?, ?, ?)',
     ['test-user', 'test', '123']
@@ -160,6 +158,7 @@ export const createGroup = (name: string, creatorUsername: string): boolean => {
     return false;
   }
 };
+
 const ensureMerchantTable = () => {
   db.execSync(`
     CREATE TABLE IF NOT EXISTS merchant_categories (
@@ -256,31 +255,37 @@ export const getUserGroups = (username: string): Group[] => {
 
   return groups;
 };
+
 // Merchant category for receipt scanner
 export const getSavedCategories = (
-  username: string): Record<string, Category> =>{
-    ensureMerchantTable();
-    const rows = db.getAllSync<{merchant: string; category: Category}>(
-      'SELECT merchant, category FROM merchant_categories WHERE username = ?', [username]);
-  
-      const map: Record<string, Category> = {};
-      
-      for (const r of rows){
-        map[r.merchant] = r.category;
-      }
+  username: string
+): Record<string, Category> => {
+  ensureMerchantTable();
+  const rows = db.getAllSync<{ merchant: string; category: Category }>(
+    'SELECT merchant, category FROM merchant_categories WHERE username = ?',
+    [username]
+  );
 
-    return map;
+  const map: Record<string, Category> = {};
+  for (const r of rows) {
+    map[r.merchant] = r.category;
+  }
+  return map;
 };
 
-export const saveMerchantCategory = (username: string, merchant: string, category: Category): void => {
+export const saveMerchantCategory = (
+  username: string,
+  merchant: string,
+  category: Category
+): void => {
   const key = merchant.trim().toLowerCase();
-
-  if(!key){
-    return;
-  }
+  if (!key) return;
 
   ensureMerchantTable();
-  db.runSync('INSERT OR REPLACE INTO merchant_categories (username, merchant, category) VALUES (?,?,?)', [username, key, category]);
+  db.runSync(
+    'INSERT OR REPLACE INTO merchant_categories (username, merchant, category) VALUES (?,?,?)',
+    [username, key, category]
+  );
 };
 
 // --- EXPENSES & SPLITS ---
@@ -326,6 +331,20 @@ export const addExpenseToDB = (expense: Expense) => {
   );
 };
 
+export const updateExpenseInDB = (expense: Expense) => {
+  db.runSync(
+    'UPDATE expenses SET title = ?, amount = ?, category = ?, date = ?, paid_by = ? WHERE id = ?',
+    [
+      expense.title,
+      expense.amount,
+      expense.category,
+      expense.date,
+      expense.paid_by,
+      expense.id,
+    ]
+  );
+};
+
 export const addGroupExpenseWithSplits = (
   expense: Expense,
   splits: { username: string; owed_amount: number }[]
@@ -345,6 +364,36 @@ export const addGroupExpenseWithSplits = (
         expense.is_settlement ? 1 : 0,
       ]
     );
+
+    for (const split of splits) {
+      if (split.owed_amount > 0) {
+        db.runSync(
+          'INSERT INTO expense_splits (expense_id, username, owed_amount) VALUES (?, ?, ?)',
+          [expense.id, split.username, split.owed_amount]
+        );
+      }
+    }
+  });
+};
+
+export const updateGroupExpenseWithSplits = (
+  expense: Expense,
+  splits: { username: string; owed_amount: number }[]
+) => {
+  db.withTransactionSync(() => {
+    db.runSync(
+      'UPDATE expenses SET title = ?, amount = ?, category = ?, date = ?, paid_by = ? WHERE id = ?',
+      [
+        expense.title,
+        expense.amount,
+        expense.category,
+        expense.date,
+        expense.paid_by,
+        expense.id,
+      ]
+    );
+
+    db.runSync('DELETE FROM expense_splits WHERE expense_id = ?', [expense.id]);
 
     for (const split of splits) {
       if (split.owed_amount > 0) {

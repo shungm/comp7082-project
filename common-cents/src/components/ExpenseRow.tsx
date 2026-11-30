@@ -6,10 +6,15 @@ import { BLUE, DARK, GRAY, currency } from '../constants/theme';
 
 interface ExpenseRowProps {
   expense: Expense;
+  onEdit?: (expense: Expense) => void;
   onDelete?: (id: string) => void;
 }
 
-export const ExpenseRow: React.FC<ExpenseRowProps> = ({ expense, onDelete }) => {
+export const ExpenseRow: React.FC<ExpenseRowProps> = ({
+  expense,
+  onEdit,
+  onDelete,
+}) => {
   const icons: Record<Category, React.ComponentProps<typeof Feather>['name']> = {
     Food: 'coffee',
     Groceries: 'shopping-cart',
@@ -47,6 +52,14 @@ export const ExpenseRow: React.FC<ExpenseRowProps> = ({ expense, onDelete }) => 
 
       <View style={styles.rightAction}>
         <Text style={styles.expenseAmount}>{currency(expense.amount)}</Text>
+        {onEdit && (
+          <Pressable
+            onPress={() => onEdit(expense)}
+            style={styles.editButton}
+          >
+            <Feather name="edit-2" size={16} color={BLUE} />
+          </Pressable>
+        )}
         {onDelete && (
           <Pressable onPress={handleDelete} style={styles.deleteButton}>
             <Feather name="trash-2" size={17} color="#D95353" />
@@ -78,7 +91,12 @@ const styles = StyleSheet.create({
   rightAction: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 8,
+  },
+  editButton: {
+    padding: 6,
+    backgroundColor: '#E8F0FF',
+    borderRadius: 8,
   },
   deleteButton: {
     padding: 6,

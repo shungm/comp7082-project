@@ -11,13 +11,19 @@ import {
   Alert,
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
-import { Expense, Category, Group, SplitType } from '../types/expense';
+import {
+  Expense,
+  GroupExpenseItem,
+  Category,
+  Group,
+  SplitType,
+} from '../types/expense';
 import { BLUE, DARK, GRAY, currency } from '../constants/theme';
 import { ParsedReceipt } from '../components/receiptParser';
 
 interface AddExpenseScreenProps {
   onSave: (
-    data: Omit<Expense, 'id' | 'date' | 'owner_username'>,
+    data: Omit<Expense, 'id' | 'owner_username'>,
     splits?: { username: string; owed_amount: number }[]
   ) => void;
   onBack: () => void;
@@ -25,7 +31,52 @@ interface AddExpenseScreenProps {
   userGroups: Group[];
   initialValues?: ParsedReceipt | null;
   initialGroupId?: string | null;
+  editingExpense?: Expense | GroupExpenseItem | null;
 }
+
+const MONTHS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+const formatDateObj = (d: Date) =>
+  d.toLocaleDateString('en-CA', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+const getDaysInMonth = (year: number, monthIndex: number) =>
+  new Date(year, monthIndex + 1, 0).getDate();
+
+const parseInitialDate = (dateStr?: string) => {
+  if (dateStr) {
+    const parsed = new Date(dateStr);
+    if (!Number.isNaN(parsed.getTime())) {
+      return {
+        year: parsed.getFullYear(),
+        monthIndex: parsed.getMonth(),
+        day: parsed.getDate(),
+      };
+    }
+  }
+  const now = new Date();
+  return {
+    year: now.getFullYear(),
+    monthIndex: now.getMonth(),
+    day: now.getDate(),
+  };
+};
 
 export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   onSave,
@@ -34,16 +85,37 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
   userGroups,
   initialValues,
   initialGroupId,
+  editingExpense,
 }) => {
-  const [title, setTitle] = useState(initialValues?.title ?? '');
-  const [amount, setAmount] = useState(initialValues?.amount ?? '');
-  const [category, setCategory] = useState<Category>(
-    initialValues?.category ?? 'Other'
+  const isEditing = Boolean(editingExpense);
+  const initialDateParts = parseInitialDate(editingExpense?.date);
+
+  const [title, setTitle] = useState(
+    editingExpense?.title ?? initialValues?.title ?? ''
   );
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(initialGroupId ?? null);
+  const [amount, setAmount] = useState(
+    editingExpense ? editingExpense.amount.toFixed(2) : initialValues?.amount ?? ''
+  );
+
+  // Date dropdown states
+  const [selectedYear, setSelectedYear] = useState(initialDateParts.year);
+  const [selectedMonth, setSelectedMonth] = useState(
+    initialDateParts.monthIndex
+  );
+  const [selectedDay, setSelectedDay] = useState(initialDateParts.day);
+  const [showDateDropdown, setShowDateDropdown] = useState(false);
+
+  const [category, setCategory] = useState<Category>(
+    editingExpense?.category ?? initialValues?.category ?? 'Other'
+  );
+  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(
+    editingExpense ? editingExpense.group_id : initialGroupId ?? null
+  );
 
   // Splitwise group split states
-  const [paidBy, setPaidBy] = useState<string>(currentUser);
+  const [paidBy, setPaidBy] = useState<string>(
+    editingExpense?.paid_by ?? currentUser
+  );
   const [splitType, setSplitType] = useState<SplitType>('equal');
   const [includedMembers, setIncludedMembers] = useState<Record<string, boolean>>({});
   const [percentages, setPercentages] = useState<Record<string, string>>({});
@@ -51,38 +123,133 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
 
   const activeGroup = userGroups.find((g) => g.id === selectedGroupId) || null;
 
+  const formattedDate = formatDateObj(
+    new Date(selectedYear, selectedMonth, selectedDay)
+  );
+
+  const currentYear = new Date().getFullYear();
+  const yearOptions = Array.from(
+    new Set([currentYear - 1, currentYear, currentYear + 1, selectedYear])
+  ).sort((a, b) => a - b);
+
+  const maxDays = getDaysInMonth(selectedYear, selectedMonth);
+  const dayOptions = Array.from({ length: maxDays }, (_, idx) => idx + 1);
+
+  const handleSelectYear = (yr: number) => {
+    setSelectedYear(yr);
+    const validMax = getDaysInMonth(yr, selectedMonth);
+    if (selectedDay > validMax) {
+      setSelectedDay(validMax);
+    }
+  };
+
+  const handleSelectMonth = (mIdx: number) => {
+    setSelectedMonth(mIdx);
+    const validMax = getDaysInMonth(selectedYear, mIdx);
+    if (selectedDay > validMax) {
+      setSelectedDay(validMax);
+    }
+  };
+
+  const applyRelativeDate = (daysOffset: number) => {
+    const target = new Date();
+    target.setDate(target.getDate() + daysOffset);
+    setSelectedYear(target.getFullYear());
+    setSelectedMonth(target.getMonth());
+    setSelectedDay(target.getDate());
+    setShowDateDropdown(false);
+  };
+
   useEffect(() => {
-    if (initialValues) {
+    if (initialValues && !editingExpense) {
       setTitle(initialValues.title ?? '');
       setAmount(initialValues.amount ?? '');
       setCategory(initialValues.category ?? 'Other');
     }
-  }, [initialValues]);
+  }, [initialValues, editingExpense]);
 
-  // Reset split states whenever selected group changes
+  // Initialize or restore split states whenever selected group or editingExpense changes
   useEffect(() => {
-    if (activeGroup) {
-      setPaidBy(currentUser);
-      setSplitType('equal');
-      const initIncluded: Record<string, boolean> = {};
-      const initPercent: Record<string, string> = {};
-      const initCustom: Record<string, string> = {};
-      const memberCount = activeGroup.members.length;
-      const evenPercent = memberCount > 0 ? (100 / memberCount).toFixed(0) : '0';
-
-      activeGroup.members.forEach((m) => {
-        initIncluded[m.username] = true;
-        initPercent[m.username] = evenPercent;
-        initCustom[m.username] = '';
-      });
-
-      setIncludedMembers(initIncluded);
-      setPercentages(initPercent);
-      setCustomAmounts(initCustom);
-    } else {
-      setPaidBy(currentUser);
+    if (!activeGroup) {
+      setPaidBy(editingExpense?.paid_by ?? currentUser);
+      return;
     }
-  }, [selectedGroupId, activeGroup?.id]);
+
+    const memberCount = activeGroup.members.length;
+    const evenPercent = memberCount > 0 ? (100 / memberCount).toFixed(0) : '0';
+
+    // Restore splits when editing an existing group expense
+    if (
+      editingExpense &&
+      editingExpense.group_id === activeGroup.id &&
+      'splits' in editingExpense &&
+      Array.isArray(editingExpense.splits)
+    ) {
+      setPaidBy(editingExpense.paid_by);
+      const splits = editingExpense.splits;
+
+      const initPercent: Record<string, string> = {};
+      activeGroup.members.forEach((m) => {
+        initPercent[m.username] = evenPercent;
+      });
+      setPercentages(initPercent);
+
+      // Check if existing splits are equal amounts (within 1 cent rounding)
+      const isRoughlyEqual =
+        splits.length > 0 &&
+        splits.every(
+          (s) => Math.abs(s.owed_amount - splits[0].owed_amount) <= 0.011
+        );
+
+      if (isRoughlyEqual) {
+        setSplitType('equal');
+        const includedSet = new Set(splits.map((s) => s.username));
+        const initIncluded: Record<string, boolean> = {};
+        const initCustom: Record<string, string> = {};
+
+        activeGroup.members.forEach((m) => {
+          initIncluded[m.username] = includedSet.has(m.username);
+          const found = splits.find((s) => s.username === m.username);
+          initCustom[m.username] = found ? found.owed_amount.toFixed(2) : '';
+        });
+
+        setIncludedMembers(initIncluded);
+        setCustomAmounts(initCustom);
+      } else {
+        setSplitType('custom');
+        const initIncluded: Record<string, boolean> = {};
+        const initCustom: Record<string, string> = {};
+
+        activeGroup.members.forEach((m) => {
+          initIncluded[m.username] = true;
+          const found = splits.find((s) => s.username === m.username);
+          initCustom[m.username] =
+            found && found.owed_amount > 0 ? found.owed_amount.toFixed(2) : '';
+        });
+
+        setIncludedMembers(initIncluded);
+        setCustomAmounts(initCustom);
+      }
+      return;
+    }
+
+    // Default state for a new group expense
+    setPaidBy(currentUser);
+    setSplitType('equal');
+    const initIncluded: Record<string, boolean> = {};
+    const initPercent: Record<string, string> = {};
+    const initCustom: Record<string, string> = {};
+
+    activeGroup.members.forEach((m) => {
+      initIncluded[m.username] = true;
+      initPercent[m.username] = evenPercent;
+      initCustom[m.username] = '';
+    });
+
+    setIncludedMembers(initIncluded);
+    setPercentages(initPercent);
+    setCustomAmounts(initCustom);
+  }, [selectedGroupId, activeGroup?.id, editingExpense]);
 
   const categories: {
     label: Category;
@@ -214,6 +381,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
           title: trimmedTitle,
           amount: value,
           category,
+          date: formattedDate,
           paid_by: paidBy,
           group_id: selectedGroupId,
         },
@@ -226,6 +394,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       title: trimmedTitle,
       amount: value,
       category,
+      date: formattedDate,
       paid_by: currentUser,
       group_id: null,
     });
@@ -253,7 +422,9 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         <Pressable onPress={onBack} style={styles.backButton}>
           <Feather name="arrow-left" size={24} color={DARK} />
         </Pressable>
-        <Text style={styles.headerTitle}>New Expense</Text>
+        <Text style={styles.headerTitle}>
+          {isEditing ? 'Edit Expense' : 'New Expense'}
+        </Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -262,7 +433,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         contentContainerStyle={{ paddingBottom: 40 }}
         keyboardShouldPersistTaps="handled"
       >
-        {initialValues && (
+        {initialValues && !isEditing && (
           <View style={styles.scanBanner}>
             <Feather name="check-circle" size={16} color={BLUE} />
             <Text style={styles.scanBannerText}>
@@ -271,59 +442,63 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
           </View>
         )}
 
-        <Text style={styles.label}>Who is this for?</Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.groupScroll}
-        >
-          <Pressable
-            style={[
-              styles.groupPill,
-              selectedGroupId === null && styles.groupPillActive,
-            ]}
-            onPress={() => setSelectedGroupId(null)}
-          >
-            <Feather
-              name="user"
-              size={16}
-              color={selectedGroupId === null ? '#FFFFFF' : GRAY}
-            />
-            <Text
-              style={[
-                styles.groupText,
-                selectedGroupId === null && styles.groupTextActive,
-              ]}
+        {!isEditing && (
+          <>
+            <Text style={styles.label}>Who is this for?</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.groupScroll}
             >
-              Personal (Just me)
-            </Text>
-          </Pressable>
-
-          {userGroups.map((group) => (
-            <Pressable
-              key={group.id}
-              style={[
-                styles.groupPill,
-                selectedGroupId === group.id && styles.groupPillActive,
-              ]}
-              onPress={() => setSelectedGroupId(group.id)}
-            >
-              <Feather
-                name="users"
-                size={16}
-                color={selectedGroupId === group.id ? '#FFFFFF' : GRAY}
-              />
-              <Text
+              <Pressable
                 style={[
-                  styles.groupText,
-                  selectedGroupId === group.id && styles.groupTextActive,
+                  styles.groupPill,
+                  selectedGroupId === null && styles.groupPillActive,
                 ]}
+                onPress={() => setSelectedGroupId(null)}
               >
-                {group.name}
-              </Text>
-            </Pressable>
-          ))}
-        </ScrollView>
+                <Feather
+                  name="user"
+                  size={16}
+                  color={selectedGroupId === null ? '#FFFFFF' : GRAY}
+                />
+                <Text
+                  style={[
+                    styles.groupText,
+                    selectedGroupId === null && styles.groupTextActive,
+                  ]}
+                >
+                  Personal (Just me)
+                </Text>
+              </Pressable>
+
+              {userGroups.map((group) => (
+                <Pressable
+                  key={group.id}
+                  style={[
+                    styles.groupPill,
+                    selectedGroupId === group.id && styles.groupPillActive,
+                  ]}
+                  onPress={() => setSelectedGroupId(group.id)}
+                >
+                  <Feather
+                    name="users"
+                    size={16}
+                    color={selectedGroupId === group.id ? '#FFFFFF' : GRAY}
+                  />
+                  <Text
+                    style={[
+                      styles.groupText,
+                      selectedGroupId === group.id && styles.groupTextActive,
+                    ]}
+                  >
+                    {group.name}
+                  </Text>
+                </Pressable>
+              ))}
+            </ScrollView>
+          </>
+        )}
 
         <Text style={styles.label}>Amount</Text>
         <View style={styles.amountContainer}>
@@ -346,6 +521,147 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
           onChangeText={setTitle}
           placeholderTextColor="#9BA8BC"
         />
+
+        {/* Date Dropdown Selector */}
+        <Text style={styles.label}>Date</Text>
+        <Pressable
+          style={[
+            styles.dateDropdownButton,
+            showDateDropdown && styles.dateDropdownButtonActive,
+          ]}
+          onPress={() => setShowDateDropdown((prev) => !prev)}
+        >
+          <View style={styles.dateDropdownLeft}>
+            <Feather name="calendar" size={18} color={BLUE} />
+            <Text style={styles.dateDropdownText}>{formattedDate}</Text>
+          </View>
+          <Feather
+            name={showDateDropdown ? 'chevron-up' : 'chevron-down'}
+            size={20}
+            color={GRAY}
+          />
+        </Pressable>
+
+        {showDateDropdown && (
+          <View style={styles.dateDropdownMenu}>
+            {/* Quick presets */}
+            <View style={styles.quickDateRow}>
+              <Pressable
+                style={styles.quickDateChip}
+                onPress={() => applyRelativeDate(0)}
+              >
+                <Text style={styles.quickDateText}>Today</Text>
+              </Pressable>
+              <Pressable
+                style={styles.quickDateChip}
+                onPress={() => applyRelativeDate(-1)}
+              >
+                <Text style={styles.quickDateText}>Yesterday</Text>
+              </Pressable>
+              <Pressable
+                style={styles.quickDateChip}
+                onPress={() => applyRelativeDate(-2)}
+              >
+                <Text style={styles.quickDateText}>2 Days Ago</Text>
+              </Pressable>
+            </View>
+
+            {/* Month selector */}
+            <Text style={styles.dropdownSubLabel}>Month</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.pickerScroll}
+            >
+              {MONTHS.map((mName, idx) => {
+                const active = selectedMonth === idx;
+                return (
+                  <Pressable
+                    key={mName}
+                    style={[
+                      styles.pickerPill,
+                      active && styles.pickerPillActive,
+                    ]}
+                    onPress={() => handleSelectMonth(idx)}
+                  >
+                    <Text
+                      style={[
+                        styles.pickerPillText,
+                        active && styles.pickerPillTextActive,
+                      ]}
+                    >
+                      {mName}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {/* Day selector */}
+            <Text style={styles.dropdownSubLabel}>Day</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={styles.pickerScroll}
+            >
+              {dayOptions.map((dNum) => {
+                const active = selectedDay === dNum;
+                return (
+                  <Pressable
+                    key={dNum}
+                    style={[
+                      styles.dayPill,
+                      active && styles.pickerPillActive,
+                    ]}
+                    onPress={() => setSelectedDay(dNum)}
+                  >
+                    <Text
+                      style={[
+                        styles.pickerPillText,
+                        active && styles.pickerPillTextActive,
+                      ]}
+                    >
+                      {dNum}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </ScrollView>
+
+            {/* Year selector */}
+            <Text style={styles.dropdownSubLabel}>Year</Text>
+            <View style={styles.yearRow}>
+              {yearOptions.map((yr) => {
+                const active = selectedYear === yr;
+                return (
+                  <Pressable
+                    key={yr}
+                    style={[
+                      styles.pickerPill,
+                      active && styles.pickerPillActive,
+                    ]}
+                    onPress={() => handleSelectYear(yr)}
+                  >
+                    <Text
+                      style={[
+                        styles.pickerPillText,
+                        active && styles.pickerPillTextActive,
+                      ]}
+                    >
+                      {yr}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+              <Pressable
+                style={styles.doneDateBtn}
+                onPress={() => setShowDateDropdown(false)}
+              >
+                <Text style={styles.doneDateText}>Done</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
 
         {/* Splitwise Group Splitting Section */}
         {activeGroup && (
@@ -531,7 +847,9 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
 
       <View style={styles.footer}>
         <Pressable style={styles.saveButton} onPress={handleSave}>
-          <Text style={styles.saveButtonText}>Save Expense</Text>
+          <Text style={styles.saveButtonText}>
+            {isEditing ? 'Update Expense' : 'Save Expense'}
+          </Text>
         </Pressable>
       </View>
     </KeyboardAvoidingView>
@@ -618,6 +936,111 @@ const styles = StyleSheet.create({
     padding: 16,
     fontSize: 16,
     color: DARK,
+  },
+  dateDropdownButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#FAFBFE',
+    borderWidth: 1,
+    borderColor: '#DDE4EF',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+  },
+  dateDropdownButtonActive: {
+    borderColor: BLUE,
+    backgroundColor: '#F5F8FF',
+  },
+  dateDropdownLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  dateDropdownText: {
+    fontSize: 16,
+    fontWeight: '600',
+    color: DARK,
+  },
+  dateDropdownMenu: {
+    marginTop: 10,
+    backgroundColor: '#FAFBFE',
+    borderWidth: 1,
+    borderColor: '#DDE4EF',
+    borderRadius: 14,
+    padding: 14,
+  },
+  quickDateRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  quickDateChip: {
+    flex: 1,
+    backgroundColor: '#E8F0FF',
+    paddingVertical: 8,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  quickDateText: {
+    color: BLUE,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  dropdownSubLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: GRAY,
+    marginBottom: 6,
+    marginTop: 4,
+  },
+  pickerScroll: {
+    flexDirection: 'row',
+    marginBottom: 10,
+  },
+  pickerPill: {
+    backgroundColor: '#EEF2F8',
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginRight: 7,
+  },
+  dayPill: {
+    backgroundColor: '#EEF2F8',
+    width: 38,
+    paddingVertical: 8,
+    borderRadius: 8,
+    marginRight: 7,
+    alignItems: 'center',
+  },
+  pickerPillActive: {
+    backgroundColor: BLUE,
+  },
+  pickerPillText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: DARK,
+  },
+  pickerPillTextActive: {
+    color: '#FFFFFF',
+  },
+  yearRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  doneDateBtn: {
+    marginLeft: 'auto',
+    backgroundColor: DARK,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 8,
+  },
+  doneDateText: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
   },
   splitBox: {
     marginTop: 22,

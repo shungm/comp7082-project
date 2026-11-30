@@ -24,6 +24,7 @@ interface HomeScreenProps {
   onNavigate: (s: Screen) => void;
   budget: number;
   onSaveBudget: (value: number) => void;
+  onEditExpense: (expense: Expense) => void;
   onDeleteExpense: (id: string) => void;
   onLogout: () => void;
   onReceiptScanned: (data: ParsedReceipt) => void;
@@ -36,13 +37,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   onNavigate,
   budget,
   onSaveBudget,
+  onEditExpense,
   onDeleteExpense,
   onLogout,
   onReceiptScanned,
 }) => {
   const [mode, setMode] = useState<'Personal' | 'Groups'>('Groups');
   const total = expenses.reduce((sum, e) => sum + e.amount, 0);
-  const { scanReceipt, isScanning } = useReceiptScanner(onReceiptScanned, currentUser);
+  const { scanReceipt, isScanning } = useReceiptScanner(
+    onReceiptScanned,
+    currentUser
+  );
 
   // Calculate total owed to user and total user owes across all groups
   let totalOwedToUser = 0;
@@ -136,6 +141,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 <ExpenseRow
                   key={e.id}
                   expense={e}
+                  onEdit={onEditExpense}
                   onDelete={onDeleteExpense}
                 />
               ))

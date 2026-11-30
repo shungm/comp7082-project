@@ -3,7 +3,12 @@ import { StyleSheet, View, Text } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
-import { Screen, Expense, Group } from './src/types/expense';
+import {
+  Screen,
+  Expense,
+  GroupExpenseItem,
+  Group,
+} from './src/types/expense';
 import { BottomNavbar } from './src/components/BottomNavbar';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { AddExpenseScreen } from './src/screens/AddExpenseScreen';
@@ -17,7 +22,9 @@ import {
   initDatabase,
   getExpensesForUser,
   addExpenseToDB,
+  updateExpenseInDB,
   addGroupExpenseWithSplits,
+  updateGroupExpenseWithSplits,
   deleteExpenseFromDB,
   getUserGroups,
   saveMerchantCategory,
@@ -33,8 +40,11 @@ function MainApp() {
   const [userGroups, setUserGroups] = useState<Group[]>([]);
   const [receiptPrefill, setReceiptPrefill] = useState<ParsedReceipt | null>(null);
   const [preselectedGroupId, setPreselectedGroupId] = useState<string | null>(null);
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [editingExpense, setEditingExpense] = useState<
+    Expense | GroupExpenseItem | null
+  >(null);
 
-  // Initialize DB and load user-specific expenses and groups when user logs in
   useEffect(() => {
     try {
       initDatabase();
@@ -50,11 +60,12 @@ function MainApp() {
     }
   }, [currentUser]);
 
-  // Clear scanned receipt data if user navigates away from 'add' screen
+  // Clear temporary form states when leaving 'add' screen
   useEffect(() => {
     if (screen !== 'add') {
       setReceiptPrefill(null);
       setPreselectedGroupId(null);
+      setEditingExpense(null);
     }
   }, [screen]);
 
@@ -68,57 +79,69 @@ function MainApp() {
   };
 
   const handleReceiptScanned = (data: ParsedReceipt) => {
+    setEditingExpense(null);
     setReceiptPrefill(data);
     setScreen('add');
   };
 
   const handleAddGroupExpense = (groupId: string) => {
-  setPreselectedGroupId(groupId);
-  setScreen('add');
-};
+    setEditingExpense(null);
+    setPreselectedGroupId(groupId);
+    setScreen('add');
+  };
 
-const handleGroupReceiptScanned = (data: ParsedReceipt, groupId: string) => {
-  setReceiptPrefill(data);
-  setPreselectedGroupId(groupId);
-  setScreen('add');
-};
+  const handleGroupReceiptScanned = (data: ParsedReceipt, groupId: string) => {
+    setEditingExpense(null);
+    setReceiptPrefill(data);
+    setPreselectedGroupId(groupId);
+    setScreen('add');
+  };
+
+  const handleStartEditExpense = (expense: Expense | GroupExpenseItem) => {
+    setReceiptPrefill(null);
+    setPreselectedGroupId(expense.group_id);
+    setEditingExpense(expense);
+    setScreen('add');
+  };
 
   const saveExpense = (
-    data: Omit<Expense, 'id' | 'date' | 'owner_username'>,
+    data: Omit<Expense, 'id' | 'owner_username'>,
     splits?: { username: string; owed_amount: number }[]
   ) => {
     if (!currentUser) return;
 
-    const newExpense: Expense = {
+    const targetExpense: Expense = {
       ...data,
-      id: `${Date.now()}-${Math.random()}`,
-      date: new Date().toLocaleDateString('en-CA', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      }),
-      owner_username: currentUser,
+      id: editingExpense ? editingExpense.id : `${Date.now()}-${Math.random()}`,
+      owner_username: editingExpense
+        ? editingExpense.owner_username
+        : currentUser,
     };
 
     try {
-      if (newExpense.group_id && splits) {
-        addGroupExpenseWithSplits(newExpense, splits);
-        refreshData();
-        setReceiptPrefill(null);
-        setScreen('groups');
+      if (targetExpense.group_id && splits) {
+        if (editingExpense) {
+          updateGroupExpenseWithSplits(targetExpense, splits);
+        } else {
+          addGroupExpenseWithSplits(targetExpense, splits);
+        }
+        setActiveGroupId(targetExpense.group_id);
       } else {
-        addExpenseToDB(newExpense);
-        refreshData();
-        setReceiptPrefill(null);
-        setScreen('home');
+        if (editingExpense) {
+          updateExpenseInDB(targetExpense);
+        } else {
+          addExpenseToDB(targetExpense);
+        }
       }
 
-      if(receiptPrefill){
+      if (receiptPrefill && !editingExpense) {
         saveMerchantCategory(currentUser, data.title, data.category);
       }
+
       refreshData();
       setReceiptPrefill(null);
-      setScreen(newExpense.group_id && splits ? 'groups':'home');
+      setEditingExpense(null);
+      setScreen(targetExpense.group_id && splits ? 'groups' : 'home');
     } catch (error) {
       console.error('Failed to save expense:', error);
     }
@@ -138,6 +161,8 @@ const handleGroupReceiptScanned = (data: ParsedReceipt, groupId: string) => {
     setUserGroups([]);
     setExpenses([]);
     setReceiptPrefill(null);
+    setEditingExpense(null);
+    setActiveGroupId(null);
     setScreen('home');
   };
 
@@ -175,6 +200,7 @@ const handleGroupReceiptScanned = (data: ParsedReceipt, groupId: string) => {
           onNavigate={setScreen}
           budget={monthlyBudget}
           onSaveBudget={setMonthlyBudget}
+          onEditExpense={handleStartEditExpense}
           onDeleteExpense={removeExpense}
           onLogout={handleLogout}
           onReceiptScanned={handleReceiptScanned}
@@ -185,11 +211,16 @@ const handleGroupReceiptScanned = (data: ParsedReceipt, groupId: string) => {
         <AddExpenseScreen
           initialValues={receiptPrefill}
           initialGroupId={preselectedGroupId}
+          editingExpense={editingExpense}
           currentUser={currentUser}
           onSave={saveExpense}
           onBack={() => {
-            setScreen('home');
+            const returnToGroups = Boolean(
+              editingExpense?.group_id || preselectedGroupId
+            );
             setReceiptPrefill(null);
+            setEditingExpense(null);
+            setScreen(returnToGroups ? 'groups' : 'home');
           }}
           userGroups={userGroups}
         />
@@ -202,6 +233,7 @@ const handleGroupReceiptScanned = (data: ParsedReceipt, groupId: string) => {
           onAdd={() => setScreen('add')}
           budget={monthlyBudget}
           onSaveBudget={setMonthlyBudget}
+          onEditExpense={handleStartEditExpense}
           onDeleteExpense={removeExpense}
         />
       )}
@@ -210,8 +242,11 @@ const handleGroupReceiptScanned = (data: ParsedReceipt, groupId: string) => {
         <GroupsScreen
           currentUser={currentUser}
           userGroups={userGroups}
+          selectedGroupId={activeGroupId}
+          onSelectGroup={setActiveGroupId}
           onRefreshGroups={refreshData}
           onAddExpense={handleAddGroupExpense}
+          onEditExpense={handleStartEditExpense}
           onReceiptScanned={handleGroupReceiptScanned}
         />
       )}

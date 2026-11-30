@@ -26,28 +26,30 @@ import {
 import { ParsedReceipt } from '../components/receiptParser';
 import { useReceiptScanner } from '../components/useReceiptScanner';
 
-
-
 interface GroupsScreenProps {
   currentUser: string;
   userGroups: Group[];
+  selectedGroupId: string | null;
+  onSelectGroup: (groupId: string | null) => void;
   onRefreshGroups: () => void;
   onAddExpense: (groupId: string) => void;
+  onEditExpense: (expense: GroupExpenseItem) => void;
   onReceiptScanned: (data: ParsedReceipt, groupId: string) => void;
 }
 
 export const GroupsScreen: React.FC<GroupsScreenProps> = ({
   currentUser,
   userGroups,
+  selectedGroupId,
+  onSelectGroup,
   onRefreshGroups,
   onReceiptScanned,
   onAddExpense,
+  onEditExpense,
 }) => {
   const [showCreate, setShowCreate] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
 
-  // Selected group ID for Splitwise detail view
-  const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [groupExpenses, setGroupExpenses] = useState<GroupExpenseItem[]>([]);
   const [showMembersPanel, setShowMembersPanel] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
@@ -56,10 +58,12 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
   const [settleTarget, setSettleTarget] = useState<DebtSummary | null>(null);
   const [settleAmount, setSettleAmount] = useState('');
 
- const {scanReceipt, isScanning} = useReceiptScanner((data) => {
-    if (selectedGroupId) onReceiptScanned(data, selectedGroupId);}, currentUser);
+  const { scanReceipt, isScanning } = useReceiptScanner((data) => {
+    if (selectedGroupId) onReceiptScanned(data, selectedGroupId);
+  }, currentUser);
 
-  const selectedGroup = userGroups.find((g) => g.id === selectedGroupId) || null;
+  const selectedGroup =
+    userGroups.find((g) => g.id === selectedGroupId) || null;
 
   const loadSelectedGroupExpenses = () => {
     if (selectedGroupId) {
@@ -123,7 +127,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
         onPress: () => {
           removeMemberFromGroup(groupId, username);
           if (isSelf) {
-            setSelectedGroupId(null);
+            onSelectGroup(null);
           }
           onRefreshGroups();
         },
@@ -203,7 +207,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
           <View style={styles.detailHeader}>
             <Pressable
               style={styles.backIconBtn}
-              onPress={() => setSelectedGroupId(null)}
+              onPress={() => onSelectGroup(null)}
             >
               <Feather name="arrow-left" size={22} color={DARK} />
             </Pressable>
@@ -445,7 +449,9 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
                   >
                     <Feather
                       name={
-                        isSettlement ? 'check-circle' : categoryIcons[exp.category]
+                        isSettlement
+                          ? 'check-circle'
+                          : categoryIcons[exp.category]
                       }
                       size={20}
                       color={isSettlement ? '#338760' : BLUE}
@@ -467,12 +473,22 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
                     <Text style={styles.expenseTotal}>
                       {currency(exp.amount)}
                     </Text>
-                    <Pressable
-                      onPress={() => handleDeleteGroupExpense(exp.id)}
-                      style={styles.deleteBtn}
-                    >
-                      <Feather name="trash-2" size={16} color="#D95353" />
-                    </Pressable>
+                    <View style={styles.expenseActionBtns}>
+                      {!isSettlement && (
+                        <Pressable
+                          onPress={() => onEditExpense(exp)}
+                          style={styles.editBtn}
+                        >
+                          <Feather name="edit-2" size={15} color={BLUE} />
+                        </Pressable>
+                      )}
+                      <Pressable
+                        onPress={() => handleDeleteGroupExpense(exp.id)}
+                        style={styles.deleteBtn}
+                      >
+                        <Feather name="trash-2" size={15} color="#D95353" />
+                      </Pressable>
+                    </View>
                   </View>
                 </View>
               );
@@ -542,7 +558,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
               <Pressable
                 key={group.id}
                 style={styles.groupCard}
-                onPress={() => setSelectedGroupId(group.id)}
+                onPress={() => onSelectGroup(group.id)}
               >
                 <View style={styles.groupHeader}>
                   <View
@@ -792,7 +808,7 @@ const styles = StyleSheet.create({
   },
   expensesHeader: {
     flexDirection: 'row',
-    alignItems: 'flex-start',   // was 'center'
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
     marginBottom: 12,
   },
@@ -824,6 +840,16 @@ const styles = StyleSheet.create({
   expenseStatus: { fontSize: 12, fontWeight: '700', marginTop: 3 },
   expenseRight: { alignItems: 'flex-end', gap: 6 },
   expenseTotal: { fontSize: 15, fontWeight: '800', color: DARK },
+  expenseActionBtns: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  editBtn: {
+    padding: 5,
+    backgroundColor: '#E8F0FF',
+    borderRadius: 7,
+  },
   deleteBtn: {
     padding: 5,
     backgroundColor: '#FFF0F0',
