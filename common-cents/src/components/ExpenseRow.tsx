@@ -6,15 +6,18 @@ import { BLUE, DARK, GRAY, currency } from '../constants/theme';
 
 interface ExpenseRowProps {
   expense: Expense;
+  groupName?: string;
   onEdit?: (expense: Expense) => void;
   onDelete?: (id: string) => void;
 }
 
 export const ExpenseRow: React.FC<ExpenseRowProps> = ({
   expense,
+  groupName,
   onEdit,
   onDelete,
 }) => {
+  const isReceivedPayment = (expense.personal_amount ?? 0) < 0;
   const icons: Record<Category, React.ComponentProps<typeof Feather>['name']> = {
     Food: 'coffee',
     Groceries: 'shopping-cart',
@@ -47,12 +50,20 @@ export const ExpenseRow: React.FC<ExpenseRowProps> = ({
 
       <View style={{ flex: 1 }}>
         <Text style={styles.expenseName}>{expense.title}</Text>
-        <Text style={styles.subtext}>{expense.date}</Text>
+        <Text style={styles.subtext} numberOfLines={1}>
+          {expense.date}{groupName ? ` · ${groupName}` : ''}
+          {expense.is_settlement === 1 && (isReceivedPayment ? ' · Settlement received' : ' · Settlement paid')}
+        </Text>
+        {groupName && expense.split_pending === 1 && (
+          <Text style={[styles.subtext, { color: '#D95353' }]}>Split pending</Text>
+        )}
       </View>
 
       <View style={styles.rightAction}>
-        <Text style={styles.expenseAmount}>{currency(expense.amount)}</Text>
-        {onEdit && (
+        <Text style={[styles.expenseAmount, isReceivedPayment && styles.receivedAmount]}>
+          {isReceivedPayment ? `+${currency(expense.amount)}` : currency(expense.amount)}
+        </Text>
+        {onEdit && expense.is_settlement !== 1 && (
           <Pressable
             onPress={() => onEdit(expense)}
             style={styles.editButton}
@@ -71,6 +82,7 @@ export const ExpenseRow: React.FC<ExpenseRowProps> = ({
 };
 
 const styles = StyleSheet.create({
+  receivedAmount: { color: '#338760' },
   expenseRow: {
     flexDirection: 'row',
     alignItems: 'center',

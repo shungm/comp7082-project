@@ -33,6 +33,13 @@ export const initDatabase = () => {
       PRIMARY KEY (group_id, username)
     );
 
+    CREATE TABLE IF NOT EXISTS group_display_order (
+      username TEXT NOT NULL,
+      group_id TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      PRIMARY KEY (username, group_id)
+    );
+
     CREATE TABLE IF NOT EXISTS expenses (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -42,7 +49,9 @@ export const initDatabase = () => {
       paid_by TEXT NOT NULL,
       owner_username TEXT NOT NULL,
       group_id TEXT,
-      is_settlement INTEGER DEFAULT 0
+      is_settlement INTEGER DEFAULT 0,
+      split_pending INTEGER NOT NULL DEFAULT 0,
+      settles_expense_id TEXT
     );
 
     CREATE TABLE IF NOT EXISTS expense_splits (
@@ -66,6 +75,15 @@ export const initDatabase = () => {
     );
   } catch (e) {
     // Column already exists
+  }
+
+  const expenseColumns = db.getAllSync<{ name: string }>('PRAGMA table_info(expenses)');
+  if (!expenseColumns.some((column) => column.name === 'split_pending')) {
+    db.execSync('ALTER TABLE expenses ADD COLUMN split_pending INTEGER NOT NULL DEFAULT 0;');
+  }
+
+  if (!expenseColumns.some((column) => column.name === 'settles_expense_id')) {
+    db.execSync('ALTER TABLE expenses ADD COLUMN settles_expense_id TEXT;');
   }
 
   db.runSync(
@@ -199,12 +217,27 @@ export const removeMemberFromGroup = (
   );
 };
 
+export const saveGroupOrder = (username: string, groupIds: string[]) => {
+  db.withTransactionSync(() => {
+    db.runSync('DELETE FROM group_display_order WHERE username = ?', [username]);
+    groupIds.forEach((groupId, position) => {
+      db.runSync(
+        'INSERT INTO group_display_order (username, group_id, position) VALUES (?, ?, ?)',
+        [username, groupId, position]
+      );
+    });
+  });
+};
+
 export const getUserGroups = (username: string): Group[] => {
   const groupRows = db.getAllSync<any>(
     `SELECT g.id, g.name 
      FROM groups g 
-     JOIN group_members gm ON g.id = gm.group_id 
-     WHERE gm.username = ?`,
+     JOIN group_members gm ON g.id = gm.group_id
+     LEFT JOIN group_display_order display_order
+       ON display_order.username = gm.username AND display_order.group_id = g.id
+     WHERE gm.username = ?
+     ORDER BY display_order.position IS NULL, display_order.position, g.rowid`,
     [username]
   );
 
@@ -221,13 +254,13 @@ export const getUserGroups = (username: string): Group[] => {
         COALESCE((
           SELECT SUM(e.amount)
           FROM expenses e
-          WHERE e.group_id = ? AND e.paid_by = gm.username
+          WHERE e.group_id = ? AND e.paid_by = gm.username AND e.split_pending = 0
         ), 0) as total_paid,
         COALESCE((
           SELECT SUM(es.owed_amount)
           FROM expense_splits es
           JOIN expenses e ON es.expense_id = e.id
-          WHERE e.group_id = ? AND es.username = gm.username
+          WHERE e.group_id = ? AND es.username = gm.username AND e.split_pending = 0
         ), 0) as total_owed
        FROM group_members gm
        WHERE gm.group_id = ?`,
@@ -291,8 +324,17 @@ export const saveMerchantCategory = (
 // --- EXPENSES & SPLITS ---
 export const getExpensesForUser = (username: string): Expense[] => {
   return db.getAllSync<Expense>(
-    'SELECT * FROM expenses WHERE owner_username = ? AND group_id IS NULL ORDER BY id DESC',
-    [username]
+    `SELECT e.*,
+        CASE WHEN e.is_settlement = 1 AND e.paid_by <> ? THEN -e.amount
+             ELSE e.amount END AS personal_amount
+     FROM expenses e
+     WHERE (e.owner_username = ? AND e.group_id IS NULL)
+        OR (e.group_id IS NOT NULL AND e.paid_by = ?)
+        OR (e.is_settlement = 1 AND EXISTS (
+          SELECT 1 FROM expense_splits s WHERE s.expense_id = e.id AND s.username = ?
+        ))
+     ORDER BY e.id DESC`,
+    [username, username, username, username]
   );
 };
 
@@ -351,7 +393,7 @@ export const addGroupExpenseWithSplits = (
 ) => {
   db.withTransactionSync(() => {
     db.runSync(
-      'INSERT INTO expenses (id, title, amount, category, date, paid_by, owner_username, group_id, is_settlement) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO expenses (id, title, amount, category, date, paid_by, owner_username, group_id, is_settlement, split_pending, settles_expense_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         expense.id,
         expense.title,
@@ -362,6 +404,8 @@ export const addGroupExpenseWithSplits = (
         expense.owner_username,
         expense.group_id,
         expense.is_settlement ? 1 : 0,
+        expense.split_pending ?? 0,
+        expense.settles_expense_id ?? null,
       ]
     );
 
@@ -382,13 +426,14 @@ export const updateGroupExpenseWithSplits = (
 ) => {
   db.withTransactionSync(() => {
     db.runSync(
-      'UPDATE expenses SET title = ?, amount = ?, category = ?, date = ?, paid_by = ? WHERE id = ?',
+      'UPDATE expenses SET title = ?, amount = ?, category = ?, date = ?, paid_by = ?, split_pending = ? WHERE id = ?',
       [
         expense.title,
         expense.amount,
         expense.category,
         expense.date,
         expense.paid_by,
+        expense.split_pending ?? 0,
         expense.id,
       ]
     );
@@ -410,7 +455,8 @@ export const settleUpInGroup = (
   groupId: string,
   fromUser: string,
   toUser: string,
-  amount: number
+  amount: number,
+  expenseId?: string
 ) => {
   const id = `${Date.now()}-${Math.random()}`;
   const date = new Date().toLocaleDateString('en-CA', {
@@ -429,6 +475,7 @@ export const settleUpInGroup = (
     owner_username: fromUser,
     group_id: groupId,
     is_settlement: 1,
+    settles_expense_id: expenseId ?? null,
   };
 
   addGroupExpenseWithSplits(settlementExpense, [
@@ -439,6 +486,7 @@ export const settleUpInGroup = (
 export const deleteExpenseFromDB = (id: string) => {
   db.withTransactionSync(() => {
     db.runSync('DELETE FROM expense_splits WHERE expense_id = ?', [id]);
+    db.runSync('UPDATE expenses SET settles_expense_id = NULL WHERE settles_expense_id = ?', [id]);
     db.runSync('DELETE FROM expenses WHERE id = ?', [id]);
   });
 };

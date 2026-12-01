@@ -26,11 +26,49 @@ import {
 import { ParsedReceipt } from '../components/receiptParser';
 import { useReceiptScanner } from '../components/useReceiptScanner';
 
+type SettlementTarget = DebtSummary & { expenseId?: string; expenseTitle?: string };
+
+const toCents = (amount: number) => Math.round(amount * 100);
+
+function getExpenseBalances(expenses: GroupExpenseItem[], debt: DebtSummary) {
+  let availableCents = toCents(debt.amount);
+  const paidByExpense = new Map<string, number>();
+
+  for (const expense of expenses) {
+    if (
+      expense.is_settlement === 1 &&
+      expense.settles_expense_id &&
+      expense.paid_by === debt.from &&
+      expense.splits.some((split) => split.username === debt.to)
+    ) {
+      const id = expense.settles_expense_id;
+      paidByExpense.set(id, (paidByExpense.get(id) ?? 0) + toCents(expense.amount));
+    }
+  }
+
+  // Show oldest recorded expenses first when the group net balance limits attribution.
+  return [...expenses].reverse().flatMap((expense) => {
+    if (expense.is_settlement === 1 || expense.split_pending === 1 || expense.paid_by !== debt.to) {
+      return [];
+    }
+
+    const split = expense.splits.find((item) => item.username === debt.from);
+    if (!split) return [];
+
+    const paidCents = paidByExpense.get(expense.id) ?? 0;
+    const balanceCents = Math.max(0, toCents(split.owed_amount) - paidCents);
+    const payableCents = Math.min(availableCents, balanceCents);
+    availableCents -= payableCents;
+    return [{ expense, balanceCents, payableCents }];
+  });
+}
+
 interface GroupsScreenProps {
   currentUser: string;
   userGroups: Group[];
   selectedGroupId: string | null;
   onSelectGroup: (groupId: string | null) => void;
+  onMoveGroup: (groupId: string, offset: -1 | 1) => void;
   onRefreshGroups: () => void;
   onAddExpense: (groupId: string) => void;
   onEditExpense: (expense: GroupExpenseItem) => void;
@@ -42,6 +80,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
   userGroups,
   selectedGroupId,
   onSelectGroup,
+  onMoveGroup,
   onRefreshGroups,
   onReceiptScanned,
   onAddExpense,
@@ -49,14 +88,16 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
 }) => {
   const [showCreate, setShowCreate] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
+  const [isReorderingGroups, setIsReorderingGroups] = useState(false);
 
   const [groupExpenses, setGroupExpenses] = useState<GroupExpenseItem[]>([]);
   const [showMembersPanel, setShowMembersPanel] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
 
   // Settle Up modal/panel state
-  const [settleTarget, setSettleTarget] = useState<DebtSummary | null>(null);
+  const [settleTarget, setSettleTarget] = useState<SettlementTarget | null>(null);
   const [settleAmount, setSettleAmount] = useState('');
+  const [expandedBalance, setExpandedBalance] = useState<string | null>(null);
 
   const { scanReceipt, isScanning } = useReceiptScanner((data) => {
     if (selectedGroupId) onReceiptScanned(data, selectedGroupId);
@@ -135,25 +176,47 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
     ]);
   };
 
-  const openSettlePanel = (debt: DebtSummary) => {
+  const openSettlePanel = (debt: SettlementTarget) => {
     setSettleTarget(debt);
     setSettleAmount(debt.amount.toFixed(2));
   };
 
   const handleConfirmSettle = () => {
     if (!selectedGroup || !settleTarget) return;
-    const val = parseFloat(settleAmount);
-    if (!Number.isFinite(val) || val <= 0) {
-      Alert.alert('Invalid Amount', 'Please enter a valid settlement amount.');
+    const value = settleAmount.trim();
+    const amount = Number(value);
+    if (!/^\d+(\.\d{1,2})?$/.test(value) || !Number.isFinite(amount) || amount <= 0) {
+      Alert.alert('Invalid Amount', 'Enter a positive amount with up to two decimal places.');
       return;
     }
 
-    settleUpInGroup(
-      selectedGroup.id,
-      settleTarget.from,
-      settleTarget.to,
-      Math.round(val * 100) / 100
-    );
+    try {
+      const debt = selectedGroup.debts.find(
+        (item) => item.from === settleTarget.from && item.to === settleTarget.to
+      );
+      const limit = debt && settleTarget.expenseId
+        ? getExpenseBalances(getGroupExpenses(selectedGroup.id), debt)
+          .find(({ expense }) => expense.id === settleTarget.expenseId)?.payableCents ?? 0
+        : toCents(debt?.amount ?? 0);
+
+      if (toCents(amount) > limit) {
+        Alert.alert('Amount exceeds balance', `The remaining amount is ${currency(limit / 100)}.`);
+        return;
+      }
+
+      settleUpInGroup(
+        selectedGroup.id,
+        settleTarget.from,
+        settleTarget.to,
+        toCents(amount) / 100,
+        settleTarget.expenseId
+      );
+    } catch (error) {
+      console.error('Failed to save settlement:', error);
+      Alert.alert('Could not save payment', 'Please try again.');
+      return;
+    }
+
     setSettleTarget(null);
     setSettleAmount('');
     onRefreshGroups();
@@ -314,38 +377,82 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
                 </Text>
               </View>
             ) : (
-              selectedGroup.debts.map((debt, idx) => {
+              selectedGroup.debts.map((debt) => {
                 const isUserDebtor = debt.from === currentUser;
                 const isUserCreditor = debt.to === currentUser;
+                const balanceKey = JSON.stringify([selectedGroup.id, debt.from, debt.to]);
+                const isExpanded = isUserCreditor && expandedBalance === balanceKey;
+                const expenseBalances = isExpanded ? getExpenseBalances(groupExpenses, debt) : [];
+                const hasUnattributedBalance =
+                  expenseBalances.reduce((sum, item) => sum + item.payableCents, 0) < toCents(debt.amount);
+
                 return (
-                  <View key={idx} style={styles.debtRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.debtText}>
-                        <Text style={{ fontWeight: '800' }}>
-                          {debt.from === currentUser ? 'You' : debt.from}
+                  <View key={balanceKey}>
+                    <View style={styles.debtRow}>
+                      <Pressable
+                        style={styles.balanceLink}
+                        disabled={!isUserCreditor}
+                        accessibilityRole={isUserCreditor ? 'button' : undefined}
+                        accessibilityState={isUserCreditor ? { expanded: isExpanded } : undefined}
+                        accessibilityHint={isUserCreditor ? 'Shows the expenses for this balance' : undefined}
+                        onPress={() => setExpandedBalance(isExpanded ? null : balanceKey)}
+                      >
+                        <Text style={styles.debtText}>
+                          <Text style={{ fontWeight: '800' }}>
+                            {isUserDebtor ? 'You' : debt.from}
+                          </Text>
+                          {isUserDebtor ? ' owe ' : ' owes '}
+                          <Text style={{ fontWeight: '800' }}>
+                            {isUserCreditor ? 'you' : debt.to}
+                          </Text>
                         </Text>
-                        {debt.from === currentUser ? ' owe ' : ' owes '}
-                        <Text style={{ fontWeight: '800' }}>
-                          {debt.to === currentUser ? 'you' : debt.to}
-                        </Text>
-                      </Text>
-                      <Text
-                        style={[
+                        <Text style={[
                           styles.debtAmount,
                           isUserDebtor && { color: '#D95353' },
                           isUserCreditor && { color: '#338760' },
-                        ]}
-                      >
-                        {currency(debt.amount)}
-                      </Text>
+                        ]}>
+                          {currency(debt.amount)}
+                        </Text>
+                      </Pressable>
+                      <Pressable style={styles.settleSmallBtn} onPress={() => openSettlePanel(debt)}>
+                        <Text style={styles.settleSmallBtnText}>Settle Up</Text>
+                      </Pressable>
                     </View>
 
-                    <Pressable
-                      style={styles.settleSmallBtn}
-                      onPress={() => openSettlePanel(debt)}
-                    >
-                      <Text style={styles.settleSmallBtnText}>Settle Up</Text>
-                    </Pressable>
+                    {isExpanded && (
+                      <View style={styles.expenseBalances}>
+                        {expenseBalances.map(({ expense, balanceCents, payableCents }) => (
+                          <View key={expense.id} style={styles.expenseBalanceRow}>
+                            <View style={styles.balanceLink}>
+                              <Text style={styles.expenseBalanceTitle}>{expense.title}</Text>
+                              <Text style={styles.expenseBalanceNote}>
+                                {balanceCents === 0
+                                  ? 'Settled up'
+                                  : `${currency(balanceCents / 100)} remaining`}
+                              </Text>
+                            </View>
+                            {payableCents > 0 && (
+                              <Pressable
+                                style={styles.settleSmallBtn}
+                                onPress={() => openSettlePanel({
+                                  ...debt,
+                                  amount: payableCents / 100,
+                                  expenseId: expense.id,
+                                  expenseTitle: expense.title,
+                                })}
+                              >
+                                <Text style={styles.settleSmallBtnText}>Settle Up</Text>
+                              </Pressable>
+                            )}
+                          </View>
+                        ))}
+                        {hasUnattributedBalance && (
+                          <Text style={styles.expenseBalanceNote}>
+                            Part of this balance comes from group netting. Use the group Settle Up button for that amount.
+                          </Text>
+                        )}
+                      </View>
+                    )}
                   </View>
                 );
               })
@@ -355,7 +462,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
             {settleTarget && (
               <View style={styles.settleBox}>
                 <Text style={styles.settleBoxTitle}>
-                  Record Payment: {settleTarget.from} → {settleTarget.to}
+                  {settleTarget.expenseTitle ?? 'Record Payment'}: {settleTarget.from} → {settleTarget.to}
                 </Text>
                 <View style={styles.settleInputRow}>
                   <Text style={styles.currencyPrefix}>$</Text>
@@ -430,6 +537,9 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
               if (isSettlement) {
                 statusLabel = 'settlement payment';
                 statusColor = '#338760';
+              } else if (exp.split_pending === 1) {
+                statusLabel = 'Split pending';
+                statusColor = '#D95353';
               } else if (isPayer) {
                 const lent = Math.max(0, exp.amount - userOwed);
                 statusLabel = `you lent ${currency(lent)}`;
@@ -542,6 +652,18 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
           </View>
         )}
 
+        {userGroups.length > 1 && (
+          <Pressable
+            accessibilityRole="button"
+            style={styles.reorderToggle}
+            onPress={() => setIsReorderingGroups((editing) => !editing)}
+          >
+            <Text style={styles.reorderLabel}>
+              {isReorderingGroups ? 'Done' : 'Reorder'}
+            </Text>
+          </Pressable>
+        )}
+
         {userGroups.length === 0 && !showCreate ? (
           <View style={styles.empty}>
             <Feather name="users" size={32} color="#9BA8BC" />
@@ -550,58 +672,91 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
             </Text>
           </View>
         ) : (
-          userGroups.map((group) => {
+          userGroups.map((group, index) => {
             const me = group.members.find((m) => m.username === currentUser);
             const myNet = me ? me.net_balance : 0;
 
             return (
-              <Pressable
-                key={group.id}
-                style={styles.groupCard}
-                onPress={() => onSelectGroup(group.id)}
-              >
+              <View key={group.id} style={styles.groupCard}>
                 <View style={styles.groupHeader}>
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      gap: 12,
-                      flex: 1,
-                    }}
+                  <Pressable
+                    style={styles.groupCardLink}
+                    accessibilityRole="button"
+                    disabled={isReorderingGroups}
+                    onPress={() => onSelectGroup(group.id)}
                   >
-                    <View style={styles.groupIcon}>
-                      <Feather name="users" size={20} color={BLUE} />
-                    </View>
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.groupName}>{group.name}</Text>
-                      <Text style={styles.memberCountText}>
-                        {group.members.length}{' '}
-                        {group.members.length === 1 ? 'member' : 'members'}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={{ alignItems: 'flex-end', marginRight: 8 }}>
-                    {myNet > 0.009 ? (
-                      <>
-                        <Text style={styles.owedLabel}>You are owed</Text>
-                        <Text style={styles.owedAmount}>{currency(myNet)}</Text>
-                      </>
-                    ) : myNet < -0.009 ? (
-                      <>
-                        <Text style={styles.oweLabel}>You owe</Text>
-                        <Text style={styles.oweAmount}>
-                          {currency(Math.abs(myNet))}
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 12,
+                        flex: 1,
+                      }}
+                    >
+                      <View style={styles.groupIcon}>
+                        <Feather name="users" size={20} color={BLUE} />
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.groupName}>{group.name}</Text>
+                        <Text style={styles.memberCountText}>
+                          {group.members.length}{' '}
+                          {group.members.length === 1 ? 'member' : 'members'}
                         </Text>
-                      </>
-                    ) : (
-                      <Text style={styles.settledSmallLabel}>Settled up</Text>
-                    )}
-                  </View>
+                      </View>
+                    </View>
 
-                  <Feather name="chevron-right" size={20} color={GRAY} />
+                    <View style={{ alignItems: 'flex-end', marginRight: 8 }}>
+                      {myNet > 0.009 ? (
+                        <>
+                          <Text style={styles.owedLabel}>You are owed</Text>
+                          <Text style={styles.owedAmount}>{currency(myNet)}</Text>
+                        </>
+                      ) : myNet < -0.009 ? (
+                        <>
+                          <Text style={styles.oweLabel}>You owe</Text>
+                          <Text style={styles.oweAmount}>
+                            {currency(Math.abs(myNet))}
+                          </Text>
+                        </>
+                      ) : (
+                        <Text style={styles.settledSmallLabel}>Settled up</Text>
+                      )}
+                    </View>
+
+                    {!isReorderingGroups && (
+                      <Feather name="chevron-right" size={20} color={GRAY} />
+                    )}
+                  </Pressable>
+                  {isReorderingGroups ? (
+                    <View style={styles.reorderActions}>
+                      {([-1, 1] as const).map((offset) => {
+                        const targetIndex = index + offset;
+                        const disabled =
+                          targetIndex < 0 || targetIndex >= userGroups.length;
+
+                        return (
+                          <Pressable
+                            key={offset}
+                            accessibilityRole="button"
+                            accessibilityLabel={`Move ${group.name} ${offset < 0 ? 'up' : 'down'}`}
+                            accessibilityState={{ disabled }}
+                            disabled={disabled}
+                            hitSlop={4}
+                            style={styles.reorderButton}
+                            onPress={() => onMoveGroup(group.id, offset)}
+                          >
+                            <Feather
+                              name={offset < 0 ? 'chevron-up' : 'chevron-down'}
+                              size={20}
+                              color={disabled ? '#CBD5E1' : BLUE}
+                            />
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                  ) : null}
                 </View>
-              </Pressable>
+              </View>
             );
           })
         )}
@@ -611,6 +766,19 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
 };
 
 const styles = StyleSheet.create({
+  balanceLink: { flex: 1 },
+  expenseBalances: { marginTop: 8, marginBottom: 12, gap: 8 },
+  expenseBalanceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#F5F7FB',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  expenseBalanceTitle: { color: DARK, fontSize: 14, fontWeight: '600' },
+  expenseBalanceNote: { color: GRAY, fontSize: 13, marginTop: 4 },
   container: { flex: 1 },
   content: { flex: 1, paddingHorizontal: 20 },
   header: {
@@ -657,6 +825,11 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     marginBottom: 18,
   },
+  reorderToggle: { alignSelf: 'flex-end', marginBottom: 12, paddingVertical: 6 },
+  reorderLabel: { color: BLUE, fontSize: 14, fontWeight: '700' },
+  reorderActions: { flexDirection: 'row', gap: 4 },
+  reorderButton: { padding: 6 },
+  groupCardLink: { flex: 1, flexDirection: 'row', alignItems: 'center' },
   groupCard: {
     backgroundColor: '#FFFFFF',
     padding: 18,

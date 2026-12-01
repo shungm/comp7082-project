@@ -182,6 +182,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     if (
       editingExpense &&
       editingExpense.group_id === activeGroup.id &&
+      editingExpense.split_pending !== 1 &&
       'splits' in editingExpense &&
       Array.isArray(editingExpense.splits)
     ) {
@@ -233,8 +234,8 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       return;
     }
 
-    // Default state for a new group expense
-    setPaidBy(currentUser);
+    // Default split settings for a new or pending expense
+    setPaidBy(editingExpense?.paid_by ?? currentUser);
     setSplitType('equal');
     const initIncluded: Record<string, boolean> = {};
     const initPercent: Record<string, string> = {};
@@ -305,7 +306,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     });
   };
 
-  const handleSave = () => {
+  const handleSave = (deferSplit = false) => {
     const trimmedAmount = amount.trim();
     const trimmedTitle = title.trim();
 
@@ -338,6 +339,20 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     }
 
     if (activeGroup) {
+      const groupExpense = {
+        title: trimmedTitle,
+        amount: value,
+        category,
+        date: formattedDate,
+        paid_by: paidBy,
+        group_id: activeGroup.id,
+      };
+
+      if (deferSplit) {
+        onSave({ ...groupExpense, split_pending: 1 });
+        return;
+      }
+
       if (splitType === 'equal') {
         const count = activeGroup.members.filter(
           (m) => includedMembers[m.username]
@@ -375,18 +390,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         }
       }
 
-      const splits = calculateSplits(value);
-      onSave(
-        {
-          title: trimmedTitle,
-          amount: value,
-          category,
-          date: formattedDate,
-          paid_by: paidBy,
-          group_id: selectedGroupId,
-        },
-        splits
-      );
+      onSave({ ...groupExpense, split_pending: 0 }, calculateSplits(value));
       return;
     }
 
@@ -846,7 +850,16 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       </ScrollView>
 
       <View style={styles.footer}>
-        <Pressable style={styles.saveButton} onPress={handleSave}>
+        {activeGroup && !isEditing && (
+          <Pressable
+            accessibilityRole="button"
+            style={styles.deferSplitButton}
+            onPress={() => handleSave(true)}
+          >
+            <Text style={styles.deferSplitText}>Split later</Text>
+          </Pressable>
+        )}
+        <Pressable style={styles.saveButton} onPress={() => handleSave()}>
           <Text style={styles.saveButtonText}>
             {isEditing ? 'Update Expense' : 'Save Expense'}
           </Text>
@@ -1180,6 +1193,12 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#F1F4F8',
   },
+  deferSplitButton: {
+    alignItems: 'center',
+    paddingVertical: 12,
+    marginBottom: 8,
+  },
+  deferSplitText: { color: BLUE, fontSize: 16, fontWeight: '700' },
   saveButton: {
     backgroundColor: BLUE,
     borderRadius: 16,
