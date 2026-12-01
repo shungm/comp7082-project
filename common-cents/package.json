@@ -4,17 +4,21 @@
   "main": "index.ts",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",
+    "@types/jest": "30.0.0",
     "expo": "^58.0.24",
     "expo-font": "~58.0.12",
     "expo-image-manipulator": "~58.0.16",
     "expo-image-picker": "~58.0.10",
     "expo-sqlite": "~58.0.16",
     "expo-status-bar": "~58.0.5",
+    "jest": "~30.5.2",
+    "jest-expo": "~58.0.16",
     "react": "19.3.0",
     "react-native": "0.88.1",
     "react-native-safe-area-context": "~5.11.1"
   },
   "devDependencies": {
+    "@testing-library/react-native": "^14.1.1",
     "@types/react": "~19.3.0",
     "typescript": "~6.0.3"
   },
@@ -22,7 +26,14 @@
     "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
-    "web": "expo start --web"
+    "web": "expo start --web",
+    "test": "jest"
+  },
+  "jest": {
+    "preset": "jest-expo",
+    "transformIgnorePatterns": [
+      "node_modules/(?!((jest-)?react-native|@react-native(-community)?)|expo(nent)?|@expo(nent)?/.*|@expo-google-fonts/.*|react-navigation|@react-navigation/.*|@sentry/react-native|native-base|react-native-svg)"
+    ]
   },
   "private": true
 }
