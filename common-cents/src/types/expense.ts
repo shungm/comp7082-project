@@ -27,6 +27,9 @@ export interface Expense {
   paid_by: string;        // Who paid for it
   owner_username: string; // Whose personal dashboard/record this belongs to
   group_id: string | null;
+  personal_amount?: number; // Signed cash movement for the current user.
+  split_pending?: number;
+  settles_expense_id?: string | null;
   is_settlement?: number; // 1 if this record is a Settle Up payment, 0 otherwise
 }
 

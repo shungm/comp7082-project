@@ -1,5 +1,5 @@
-import React, { useState, useEffect } from 'react';
-import { StyleSheet, View, Text } from 'react-native';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Alert, BackHandler, StyleSheet, View, Text } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 
@@ -21,17 +21,22 @@ import { ParsedReceipt } from './src/components/receiptParser';
 import {
   initDatabase,
   getExpensesForUser,
+  getGroupExpenses,
   addExpenseToDB,
   updateExpenseInDB,
   addGroupExpenseWithSplits,
   updateGroupExpenseWithSplits,
   deleteExpenseFromDB,
   getUserGroups,
+  saveGroupOrder,
   saveMerchantCategory,
 } from './src/db/database';
 
 function MainApp() {
   const [screen, setScreen] = useState<Screen>('home');
+  const [expenseReturnScreen, setExpenseReturnScreen] = useState<Screen>('home');
+  const [homeResetVersion, setHomeResetVersion] = useState(0);
+  const lastHomePage = useRef('overview');
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [monthlyBudget, setMonthlyBudget] = useState(MONTHLY_BUDGET);
   const [isDbReady, setIsDbReady] = useState(false);
@@ -69,6 +74,32 @@ function MainApp() {
     }
   }, [screen]);
 
+  useEffect(() => {
+    if (screen !== 'add') return;
+
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      setScreen(expenseReturnScreen);
+      return true;
+    });
+
+    return () => subscription.remove();
+  }, [screen, expenseReturnScreen]);
+
+  const navigate = (destination: Screen) => {
+    if (destination === 'add' && screen !== 'add') {
+      setExpenseReturnScreen(screen);
+    }
+    setScreen(destination);
+  };
+
+  const navigateFromTab = (destination: Screen) => {
+    if (destination === 'home') {
+      lastHomePage.current = 'overview';
+      setHomeResetVersion((version) => version + 1);
+    }
+    navigate(destination);
+  };
+
   const refreshData = () => {
     if (currentUser) {
       const loadedExpenses = getExpensesForUser(currentUser);
@@ -78,30 +109,53 @@ function MainApp() {
     }
   };
 
+  const handleMoveGroup = (groupId: string, offset: -1 | 1) => {
+    if (!currentUser) return;
+
+    const index = userGroups.findIndex((group) => group.id === groupId);
+    const targetIndex = index + offset;
+    if (index < 0 || targetIndex < 0 || targetIndex >= userGroups.length) return;
+
+    const nextGroups = [...userGroups];
+    const [group] = nextGroups.splice(index, 1);
+    nextGroups.splice(targetIndex, 0, group);
+
+    try {
+      saveGroupOrder(currentUser, nextGroups.map((item) => item.id));
+      setUserGroups(nextGroups);
+    } catch (error) {
+      console.error('Failed to save group order:', error);
+      Alert.alert('Could not reorder groups', 'Please try again.');
+    }
+  };
+
   const handleReceiptScanned = (data: ParsedReceipt) => {
     setEditingExpense(null);
     setReceiptPrefill(data);
-    setScreen('add');
+    navigate('add');
   };
 
   const handleAddGroupExpense = (groupId: string) => {
     setEditingExpense(null);
     setPreselectedGroupId(groupId);
-    setScreen('add');
+    navigate('add');
   };
 
   const handleGroupReceiptScanned = (data: ParsedReceipt, groupId: string) => {
     setEditingExpense(null);
     setReceiptPrefill(data);
     setPreselectedGroupId(groupId);
-    setScreen('add');
+    navigate('add');
   };
 
   const handleStartEditExpense = (expense: Expense | GroupExpenseItem) => {
     setReceiptPrefill(null);
     setPreselectedGroupId(expense.group_id);
-    setEditingExpense(expense);
-    setScreen('add');
+    const groupExpense = expense.group_id && !('splits' in expense)
+      ? getGroupExpenses(expense.group_id).find((item) => item.id === expense.id)
+      : undefined;
+    setEditingExpense(groupExpense ?? expense);
+    navigate('add');
   };
 
   const saveExpense = (
@@ -119,13 +173,12 @@ function MainApp() {
     };
 
     try {
-      if (targetExpense.group_id && splits) {
+      if (targetExpense.group_id) {
         if (editingExpense) {
-          updateGroupExpenseWithSplits(targetExpense, splits);
+          updateGroupExpenseWithSplits(targetExpense, splits ?? []);
         } else {
-          addGroupExpenseWithSplits(targetExpense, splits);
+          addGroupExpenseWithSplits(targetExpense, splits ?? []);
         }
-        setActiveGroupId(targetExpense.group_id);
       } else {
         if (editingExpense) {
           updateExpenseInDB(targetExpense);
@@ -141,7 +194,7 @@ function MainApp() {
       refreshData();
       setReceiptPrefill(null);
       setEditingExpense(null);
-      setScreen(targetExpense.group_id && splits ? 'groups' : 'home');
+      setScreen(expenseReturnScreen);
     } catch (error) {
       console.error('Failed to save expense:', error);
     }
@@ -163,8 +216,23 @@ function MainApp() {
     setReceiptPrefill(null);
     setEditingExpense(null);
     setActiveGroupId(null);
+    lastHomePage.current = 'overview';
+    setExpenseReturnScreen('home');
     setScreen('home');
   };
+
+  const expensesForDetails = useMemo(() => {
+    if (screen !== 'expenses') return expenses;
+
+    const groupExpenses = userGroups.flatMap((group) =>
+      getGroupExpenses(group.id).filter((expense) => expense.is_settlement !== 1)
+    );
+    const byId = new Map(expenses.map((expense) => [expense.id, expense]));
+    for (const expense of groupExpenses) {
+      byId.set(expense.id, { ...byId.get(expense.id), ...expense });
+    }
+    return [...byId.values()].sort((a, b) => b.id.localeCompare(a.id));
+  }, [screen, expenses, userGroups]);
 
   if (!isDbReady) {
     return (
@@ -194,10 +262,20 @@ function MainApp() {
 
       {screen === 'home' && (
         <HomeScreen
+          key={homeResetVersion}
+          initialPageKey={lastHomePage.current}
+          onPageChange={(pageKey) => {
+            lastHomePage.current = pageKey;
+          }}
           expenses={expenses}
           currentUser={currentUser}
           userGroups={userGroups}
-          onNavigate={setScreen}
+          onNavigate={navigate}
+          onOpenGroup={(groupId) => {
+            setActiveGroupId(groupId);
+            setScreen('groups');
+          }}
+          onMoveGroup={handleMoveGroup}
           budget={monthlyBudget}
           onSaveBudget={setMonthlyBudget}
           onEditExpense={handleStartEditExpense}
@@ -214,14 +292,7 @@ function MainApp() {
           editingExpense={editingExpense}
           currentUser={currentUser}
           onSave={saveExpense}
-          onBack={() => {
-            const returnToGroups = Boolean(
-              editingExpense?.group_id || preselectedGroupId
-            );
-            setReceiptPrefill(null);
-            setEditingExpense(null);
-            setScreen(returnToGroups ? 'groups' : 'home');
-          }}
+          onBack={() => setScreen(expenseReturnScreen)}
           userGroups={userGroups}
         />
       )}
@@ -229,8 +300,9 @@ function MainApp() {
       {(screen === 'expenses' || screen === 'budget') && (
         <DetailsScreen
           screen={screen}
-          expenses={expenses}
-          onAdd={() => setScreen('add')}
+          expenses={expensesForDetails}
+          userGroups={userGroups}
+          onAdd={() => navigate('add')}
           budget={monthlyBudget}
           onSaveBudget={setMonthlyBudget}
           onEditExpense={handleStartEditExpense}
@@ -244,6 +316,7 @@ function MainApp() {
           userGroups={userGroups}
           selectedGroupId={activeGroupId}
           onSelectGroup={setActiveGroupId}
+          onMoveGroup={handleMoveGroup}
           onRefreshGroups={refreshData}
           onAddExpense={handleAddGroupExpense}
           onEditExpense={handleStartEditExpense}
@@ -251,7 +324,7 @@ function MainApp() {
         />
       )}
 
-      <BottomNavbar currentScreen={screen} onNavigate={setScreen} />
+      <BottomNavbar currentScreen={screen} onNavigate={navigateFromTab} />
     </SafeAreaView>
   );
 }
