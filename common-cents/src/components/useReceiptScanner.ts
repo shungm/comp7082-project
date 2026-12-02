@@ -3,6 +3,7 @@ import { Alert, Linking } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as ImageManipulator from 'expo-image-manipulator';
 import { parseReceiptText, ParsedReceipt } from './receiptParser';
+import * as FileSystem from 'expo-file-system/legacy';
 import { getSavedCategories } from '../db/database';
 
 // Add OCR.space API key to OCR_API_KEY = ''
@@ -81,6 +82,32 @@ for(const key in fields){
 return '';
 };
 
+// Ask user if they want to save photo to device
+const askToSavePhoto = (): Promise<boolean> => {
+  return new Promise((resolve) => {
+    Alert.alert('Save Receipt?', 'Do you want to save a copy of the receipt photo to your device?', [
+      { text: 'No', onPress: () => resolve(false), style: 'cancel' },
+      { text: 'Yes', onPress: () => resolve(true) },
+    ], { cancelable: false });
+  });
+};
+
+// Copy photo from temp cache to the application's own folder
+const savePhototoAppFolder = async (uri: string): Promise<string | null> => {
+  try{
+    const appFolder = FileSystem.documentDirectory + 'receipts/';
+    await FileSystem.makeDirectoryAsync(appFolder, { intermediates: true });
+
+    const newPath = appFolder + 'receipt-' + Date.now() + '.jpg';
+    await FileSystem.copyAsync({ from: uri, to: newPath });
+
+    return newPath;
+  } catch(error){
+    console.error('Error saving photo:', error);
+    return null;
+  }
+};
+
 // scanReceipt called on button press. Opens camera, takes photo, sends to OCR.space, parses text, and returns parsed data.
 export const useReceiptScanner = (onParsed: (data: ParsedReceipt) => void, currentUser: string,) => {
   const [isScanning, setIsScanning] = useState(false);
@@ -116,7 +143,7 @@ export const useReceiptScanner = (onParsed: (data: ParsedReceipt) => void, curre
       const text = await recognizeText(result.assets[0].uri);
 
       // Extract the merchant name, total, items, etc. from scanned text
-      const parsed = parseReceiptText(text);
+      const parsed = parseReceiptText(text, getSavedCategories(currentUser));
 
       // If no title or amount found, show alert and return
       if(!parsed.amount && !parsed.title){
@@ -125,7 +152,20 @@ export const useReceiptScanner = (onParsed: (data: ParsedReceipt) => void, curre
         return;
       }
       
-      onParsed(parsed);
+      // Ask user if they want to save photo to device
+      let photoUri: string | null = null;
+      const wantToSavePhoto = await askToSavePhoto();
+
+      if(wantToSavePhoto){
+        // Save photo to app folder and get new URI
+        photoUri = await savePhototoAppFolder(result.assets[0].uri);
+
+        if(!photoUri){
+          Alert.alert('Could Not Save Photo', 'Photo could not be saved to device.');
+        }
+      }
+
+      onParsed({ ...parsed, photoUri});
     } catch (error) {
       // Handle error when something bad happens
       console.error('Receipt scan error:', error);

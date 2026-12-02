@@ -3,6 +3,7 @@ import { View, Text, StyleSheet, Pressable, Alert } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import { Expense, Category } from '../types/expense';
 import { BLUE, DARK, GRAY, currency } from '../constants/theme';
+import {ReceiptIcon} from './ReceiptIcon';
 
 interface ExpenseRowProps {
   expense: Expense;
@@ -44,9 +45,10 @@ export const ExpenseRow: React.FC<ExpenseRowProps> = ({
 
   return (
     <View style={styles.expenseRow}>
-      <View style={styles.expenseIcon}>
-        <Feather name={icons[expense.category]} size={21} color={BLUE} />
-      </View>
+      <ReceiptIcon
+        iconName={icons[expense.category]}
+        receiptUri={expense.receipt_uri}
+        />
 
       <View style={{ flex: 1 }}>
         <Text style={styles.expenseName}>{expense.title}</Text>

@@ -9,6 +9,7 @@ import {
   Platform,
   ScrollView,
   Alert,
+  Image
 } from 'react-native';
 import { Feather } from '@expo/vector-icons';
 import {
@@ -112,6 +113,11 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
     editingExpense ? editingExpense.group_id : initialGroupId ?? null
   );
 
+  // Save receipt photo from the camera scan
+  const [receiptUri, setReceiptUri] = useState<string | null>(
+    editingExpense?.receipt_uri ?? initialValues?.photoUri ?? null
+  );
+
   // Splitwise group split states
   const [paidBy, setPaidBy] = useState<string>(
     editingExpense?.paid_by ?? currentUser
@@ -165,6 +171,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       setTitle(initialValues.title ?? '');
       setAmount(initialValues.amount ?? '');
       setCategory(initialValues.category ?? 'Other');
+      setReceiptUri(initialValues.photoUri ?? null);
     }
   }, [initialValues, editingExpense]);
 
@@ -346,6 +353,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
         date: formattedDate,
         paid_by: paidBy,
         group_id: activeGroup.id,
+        receipt_uri: receiptUri,
       };
 
       if (deferSplit) {
@@ -401,6 +409,7 @@ export const AddExpenseScreen: React.FC<AddExpenseScreenProps> = ({
       date: formattedDate,
       paid_by: currentUser,
       group_id: null,
+      receipt_uri: receiptUri,
     });
   };
 
@@ -1206,4 +1215,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   saveButtonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
-});
+  receiptPreview: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#FAFBFE',
+    borderWidth: 1,
+    borderColor: '#DDE4EF',
+    borderRadius: 12,
+    padding: 10,
+    marginTop: 12,
+  },
+  receiptThumb: { width: 44, height: 44, borderRadius: 8 },
+  receiptPreviewText: { flex: 1, fontSize: 14, fontWeight: '600', color: DARK },
+  removePhotoText: { color: '#D95353', fontSize: 14, fontWeight: '700' },
+  }
+);

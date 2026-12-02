@@ -31,6 +31,7 @@ export interface Expense {
   split_pending?: number;
   settles_expense_id?: string | null;
   is_settlement?: number; // 1 if this record is a Settle Up payment, 0 otherwise
+  receipt_uri?: string | null; // Save path for photo when scanning a receipt
 }
 
 export interface ExpenseSplit {

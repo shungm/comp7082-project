@@ -5,6 +5,7 @@ export interface ParsedReceipt {
   title: string;
   amount: string; // Amount ex: "23.45"
   category: Category; // Category of expense
+  photoUri?: string | null; // Saved receipt if user chooses to save it
 }
 
 // Price found on ceipt and line number it on

@@ -25,6 +25,7 @@ import {
 } from '../db/database';
 import { ParsedReceipt } from '../components/receiptParser';
 import { useReceiptScanner } from '../components/useReceiptScanner';
+import { ReceiptIcon } from '../components/ReceiptIcon';
 
 type SettlementTarget = DebtSummary & { expenseId?: string; expenseTitle?: string };
 
@@ -551,22 +552,13 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
 
               return (
                 <View key={exp.id} style={styles.expenseCardRow}>
-                  <View
-                    style={[
-                      styles.expenseIcon,
-                      isSettlement && { backgroundColor: '#E7F6EF' },
-                    ]}
-                  >
-                    <Feather
-                      name={
-                        isSettlement
-                          ? 'check-circle'
-                          : categoryIcons[exp.category]
-                      }
-                      size={20}
-                      color={isSettlement ? '#338760' : BLUE}
-                    />
-                  </View>
+                  <ReceiptIcon
+                    iconName={isSettlement ? 'check-circle' : categoryIcons[exp.category]}
+                    receiptUri={exp.receipt_uri}
+                    size={44}
+                    backgroundColor={isSettlement ? '#E7F6EF' : '#E8F0FF'}
+                    iconColor={isSettlement ? '#338760' : BLUE}
+                  />
 
                   <View style={{ flex: 1 }}>
                     <Text style={styles.expenseTitle}>{exp.title}</Text>

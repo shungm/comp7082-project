@@ -51,7 +51,8 @@ export const initDatabase = () => {
       group_id TEXT,
       is_settlement INTEGER DEFAULT 0,
       split_pending INTEGER NOT NULL DEFAULT 0,
-      settles_expense_id TEXT
+      settles_expense_id TEXT,
+      receipt_uri TEXT
     );
 
     CREATE TABLE IF NOT EXISTS expense_splits (
@@ -84,6 +85,10 @@ export const initDatabase = () => {
 
   if (!expenseColumns.some((column) => column.name === 'settles_expense_id')) {
     db.execSync('ALTER TABLE expenses ADD COLUMN settles_expense_id TEXT;');
+  }
+
+  if(!expenseColumns.some((column) => column.name === 'receipt_uri')) {
+    db.execSync('ALTER TABLE expenses ADD COLUMN receipt_uri TEXT;');
   }
 
   db.runSync(
@@ -358,7 +363,7 @@ export const getGroupExpenses = (groupId: string): GroupExpenseItem[] => {
 
 export const addExpenseToDB = (expense: Expense) => {
   db.runSync(
-    'INSERT INTO expenses (id, title, amount, category, date, paid_by, owner_username, group_id, is_settlement) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO expenses (id, title, amount, category, date, paid_by, owner_username, group_id, is_settlement, receipt_uri) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [
       expense.id,
       expense.title,
@@ -369,19 +374,21 @@ export const addExpenseToDB = (expense: Expense) => {
       expense.owner_username,
       expense.group_id || null,
       expense.is_settlement ? 1 : 0,
+      expense.receipt_uri ?? null,
     ]
   );
 };
 
 export const updateExpenseInDB = (expense: Expense) => {
   db.runSync(
-    'UPDATE expenses SET title = ?, amount = ?, category = ?, date = ?, paid_by = ? WHERE id = ?',
+    'UPDATE expenses SET title = ?, amount = ?, category = ?, date = ?, paid_by = ?, receipt_uri = ? WHERE id = ?',
     [
       expense.title,
       expense.amount,
       expense.category,
       expense.date,
       expense.paid_by,
+      expense.receipt_uri ?? null,
       expense.id,
     ]
   );
@@ -393,7 +400,7 @@ export const addGroupExpenseWithSplits = (
 ) => {
   db.withTransactionSync(() => {
     db.runSync(
-      'INSERT INTO expenses (id, title, amount, category, date, paid_by, owner_username, group_id, is_settlement, split_pending, settles_expense_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO expenses (id, title, amount, category, date, paid_by, owner_username, group_id, is_settlement, split_pending, settles_expense_id, receipt_uri) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         expense.id,
         expense.title,
@@ -406,6 +413,7 @@ export const addGroupExpenseWithSplits = (
         expense.is_settlement ? 1 : 0,
         expense.split_pending ?? 0,
         expense.settles_expense_id ?? null,
+        expense.receipt_uri ?? null,
       ]
     );
 
@@ -426,7 +434,7 @@ export const updateGroupExpenseWithSplits = (
 ) => {
   db.withTransactionSync(() => {
     db.runSync(
-      'UPDATE expenses SET title = ?, amount = ?, category = ?, date = ?, paid_by = ?, split_pending = ? WHERE id = ?',
+      'UPDATE expenses SET title = ?, amount = ?, category = ?, date = ?, paid_by = ?, split_pending = ?, receipt_uri = ? WHERE id = ?',
       [
         expense.title,
         expense.amount,
@@ -434,6 +442,7 @@ export const updateGroupExpenseWithSplits = (
         expense.date,
         expense.paid_by,
         expense.split_pending ?? 0,
+        expense.receipt_uri ?? null,
         expense.id,
       ]
     );
