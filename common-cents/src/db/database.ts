@@ -1,6 +1,7 @@
 import * as SQLite from 'expo-sqlite';
 import {
   Expense,
+  SettlementPath,
   ExpenseSplit,
   Group,
   GroupExpenseItem,
@@ -60,7 +61,9 @@ export const initDatabase = () => {
       is_settlement INTEGER DEFAULT 0,
       split_pending INTEGER NOT NULL DEFAULT 0,
       settles_expense_id TEXT,
-      receipt_uri TEXT
+      receipt_uri TEXT,
+      is_simplified_settlement INTEGER NOT NULL DEFAULT 0,
+      settlement_paths TEXT
     );
 
     CREATE TABLE IF NOT EXISTS expense_splits (
@@ -97,6 +100,14 @@ export const initDatabase = () => {
 
   if(!expenseColumns.some((column) => column.name === 'receipt_uri')) {
     db.execSync('ALTER TABLE expenses ADD COLUMN receipt_uri TEXT;');
+  }
+
+  if (!expenseColumns.some((column) => column.name === 'is_simplified_settlement')) {
+    db.execSync('ALTER TABLE expenses ADD COLUMN is_simplified_settlement INTEGER NOT NULL DEFAULT 0;');
+  }
+
+  if (!expenseColumns.some((column) => column.name === 'settlement_paths')) {
+    db.execSync('ALTER TABLE expenses ADD COLUMN settlement_paths TEXT;');
   }
 
   db.runSync(
@@ -438,7 +449,7 @@ export const addGroupExpenseWithSplits = (
 ) => {
   db.withTransactionSync(() => {
     db.runSync(
-      'INSERT INTO expenses (id, title, amount, category, date, paid_by, owner_username, group_id, is_settlement, split_pending, settles_expense_id, receipt_uri) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO expenses (id, title, amount, category, date, paid_by, owner_username, group_id, is_settlement, split_pending, settles_expense_id, receipt_uri, is_simplified_settlement, settlement_paths) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       [
         expense.id,
         expense.title,
@@ -452,6 +463,8 @@ export const addGroupExpenseWithSplits = (
         expense.split_pending ?? 0,
         expense.settles_expense_id ?? null,
         expense.receipt_uri ?? null,
+        expense.is_simplified_settlement ?? 0,
+        expense.settlement_paths ?? null,
       ]
     );
 
@@ -503,7 +516,9 @@ export const settleUpInGroup = (
   fromUser: string,
   toUser: string,
   amount: number,
-  expenseId?: string
+  expenseId?: string,
+  simplified = false,
+  paths?: SettlementPath[]
 ) => {
   const id = `${Date.now()}-${Math.random()}`;
   const date = new Date().toLocaleDateString('en-CA', {
@@ -523,6 +538,8 @@ export const settleUpInGroup = (
     group_id: groupId,
     is_settlement: 1,
     settles_expense_id: expenseId ?? null,
+    is_simplified_settlement: simplified ? 1 : 0,
+    settlement_paths: paths?.length ? JSON.stringify(paths) : null,
   };
 
   addGroupExpenseWithSplits(settlementExpense, [

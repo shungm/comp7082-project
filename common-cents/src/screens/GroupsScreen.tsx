@@ -29,38 +29,9 @@ import {
 import { ParsedReceipt } from '../components/receiptParser';
 import { useReceiptScanner } from '../components/useReceiptScanner';
 import { ReceiptIcon } from '../components/ReceiptIcon';
+import { allocateSettlement, getSettlementBalances, readSettlementPaths } from '../utils/groupSettlement';
 
 const toCents = (amount: number) => Math.round(amount * 100);
-
-function getMyDebts(expenses: GroupExpenseItem[], group: Group, currentUser: string): DebtSummary[] {
-  const memberNames = new Set(group.members.map((member) => member.username));
-  const balances = new Map<string, number>();
-
-  for (const expense of expenses) {
-    if (expense.split_pending === 1) continue;
-
-    for (const split of expense.splits) {
-      if (expense.paid_by === split.username) continue;
-
-      if (expense.paid_by === currentUser) {
-        const balance = balances.get(split.username) ?? 0;
-        balances.set(split.username, balance + toCents(split.owed_amount));
-      } else if (split.username === currentUser) {
-        const balance = balances.get(expense.paid_by) ?? 0;
-        balances.set(expense.paid_by, balance - toCents(split.owed_amount));
-      }
-    }
-  }
-
-  return Array.from(balances)
-    .filter(([username, cents]) => cents !== 0 && memberNames.has(username))
-    .map(([username, cents]) => ({
-      from: cents > 0 ? username : currentUser,
-      to: cents > 0 ? currentUser : username,
-      amount: Math.abs(cents) / 100,
-    }))
-    .sort((a, b) => b.amount - a.amount || a.from.localeCompare(b.from));
-}
 
 function getExpenseBalances(expenses: GroupExpenseItem[], currentUser: string, otherUser: string) {
   const paidByExpense = new Map<string, number>();
@@ -132,6 +103,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
 
   // Settle Up modal/panel state
   const [settleTarget, setSettleTarget] = useState<DebtSummary | null>(null);
+  const [balanceMode, setBalanceMode] = useState<'direct' | 'simplified' | null>(null);
   const [settleAmount, setSettleAmount] = useState('');
   const [expandedBalance, setExpandedBalance] = useState<string | null>(null);
   const [showBalanceHistory, setShowBalanceHistory] = useState(false);
@@ -161,6 +133,11 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
       setSettleTarget(null);
     }
   }, [currentUser, selectedGroupId, userGroups]);
+
+  useEffect(() => {
+    setBalanceMode(null);
+    setSettleTarget(null);
+  }, [selectedGroupId]);
 
   const updateHiddenExpenses = (otherUsername: string, expenseId: string, restore: boolean) => {
     if (!selectedGroupId) return;
@@ -231,6 +208,9 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
     ]);
   };
 
+  const hasSimplifiedPayment = groupExpenses.some((expense) => expense.is_simplified_settlement === 1);
+  const showSimplified = (balanceMode ?? (hasSimplifiedPayment ? 'simplified' : 'direct')) === 'simplified';
+
   const openSettlePanel = (debt: DebtSummary) => {
     setSettleTarget(debt);
     setSettleAmount(debt.amount.toFixed(2));
@@ -247,8 +227,11 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
 
     try {
       const expenses = getGroupExpenses(selectedGroup.id);
-      const debt = getMyDebts(expenses, selectedGroup, currentUser)
-        .find((item) => item.from === settleTarget.from && item.to === settleTarget.to);
+      const balances = getSettlementBalances(expenses, selectedGroup);
+      const matchesTarget = (item: DebtSummary) =>
+        item.from === settleTarget.from && item.to === settleTarget.to;
+      const route = showSimplified ? balances.simplified.find(matchesTarget) : undefined;
+      const debt = showSimplified ? route : balances.direct.find(matchesTarget);
       const limit = toCents(debt?.amount ?? 0);
 
       if (toCents(amount) > limit) {
@@ -260,7 +243,10 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
         selectedGroup.id,
         settleTarget.from,
         settleTarget.to,
-        toCents(amount) / 100
+        toCents(amount) / 100,
+        undefined,
+        showSimplified,
+        route ? allocateSettlement(route.paths, toCents(amount)) : undefined
       );
     } catch (error) {
       console.error('Failed to save settlement:', error);
@@ -308,7 +294,10 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
 
   // --- VIEW B: GROUP DETAIL VIEW ---
   if (selectedGroup) {
-    const myDebts = getMyDebts(groupExpenses, selectedGroup, currentUser);
+    const balances = getSettlementBalances(groupExpenses, selectedGroup);
+    const myDebts = (showSimplified ? balances.simplified : balances.direct)
+      .filter((debt) => debt.from === currentUser || debt.to === currentUser)
+      .sort((a, b) => b.amount - a.amount || a.from.localeCompare(b.from));
 
     return (
       <KeyboardAvoidingView
@@ -421,12 +410,38 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
           {/* Balances & Settle Up Card */}
           <View style={styles.balanceCard}>
             <Text style={styles.cardSectionLabel}>Balances</Text>
-
+            <View style={styles.balanceViewTabs}>
+              {(['direct', 'simplified'] as const).map((mode) => {
+                const selected = showSimplified === (mode === 'simplified');
+                return (
+                  <Pressable
+                    key={mode}
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected }}
+                    style={[styles.balanceViewTab, selected && styles.balanceViewTabSelected]}
+                    onPress={() => {
+                      setBalanceMode(mode);
+                      setExpandedBalance(null);
+                      setSettleTarget(null);
+                    }}
+                  >
+                    <Text style={[styles.balanceViewLabel, selected && styles.balanceViewLabelSelected]}>
+                      {mode === 'direct' ? 'Direct balances' : 'Simplified Settle Up'}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {showSimplified && (
+              <Text style={styles.expenseBalanceNote}>
+                Tap a payment to see which direct balances it clears.
+              </Text>
+            )}
             {myDebts.length === 0 ? (
               <View style={styles.settledRow}>
                 <Feather name="check-circle" size={18} color="#338760" />
                 <Text style={styles.settledText}>
-                  You have no outstanding balances in this group.
+                  {showSimplified ? 'No simplified payments for you.' : 'You have no direct balances in this group.'}
                 </Text>
               </View>
             ) : (
@@ -435,9 +450,12 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
                 const otherUser = isOutgoing ? debt.to : debt.from;
                 const balanceKey = JSON.stringify([selectedGroup.id, debt.from, debt.to]);
                 const isExpanded = expandedBalance === balanceKey;
+                const paths = showSimplified
+                  ? balances.simplified.find((item) => item.from === debt.from && item.to === debt.to)?.paths ?? []
+                  : [];
                 const isSettlingRow =
                   settleTarget?.from === debt.from && settleTarget.to === debt.to;
-                const expenseBalances = isExpanded ? getExpenseBalances(groupExpenses, currentUser, otherUser) : [];
+                const expenseBalances = isExpanded && !showSimplified ? getExpenseBalances(groupExpenses, currentUser, otherUser) : [];
                 const hiddenIds = new Set(
                   hiddenExpenses
                     .filter((item) => item.other_username === otherUser)
@@ -456,7 +474,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
                         style={styles.balanceLink}
                         accessibilityRole="button"
                         accessibilityState={{ expanded: isExpanded }}
-                        accessibilityHint="Shows the expenses for this balance"
+                        accessibilityHint={showSimplified ? 'Shows which direct balances this payment clears' : 'Shows the expenses for this balance'}
                         onPress={() => {
                           setExpandedBalance(isExpanded ? null : balanceKey);
                           setShowBalanceHistory(false);
@@ -475,7 +493,20 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
                       </Pressable>
                     </View>
 
-                    {isExpanded && (
+                    {isExpanded && showSimplified && (
+                      <View style={styles.expenseBalances}>
+                        {paths.map(({ users, cents }) => (
+                          <View key={JSON.stringify(users)} style={styles.expenseBalanceRow}>
+                            <Text style={[styles.expenseBalanceTitle, styles.balanceLink]}>
+                              {users.join(' → ')}
+                            </Text>
+                            <Text style={styles.expenseShare}>{currency(cents / 100)}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    )}
+
+                    {isExpanded && !showSimplified && (
                       <View style={styles.expenseBalances}>
                         <View style={styles.balanceViewTabs}>
                           {(['Details', 'History'] as const).map((label) => {
@@ -647,8 +678,13 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
                       {exp.paid_by === currentUser ? 'you' : exp.paid_by}
                     </Text>
                     <Text style={[styles.expenseStatus, { color: statusColor }]}>
-                      {statusLabel}
+                      {exp.is_simplified_settlement === 1 ? 'Simplified settlement' : statusLabel}
                     </Text>
+                    {readSettlementPaths(exp.settlement_paths).map(({ users, cents }) => (
+                      <Text key={JSON.stringify(users)} style={styles.expenseMeta}>
+                        {users.join(' → ')} · {currency(cents / 100)}
+                      </Text>
+                    ))}
                   </View>
 
                   <View style={styles.expenseRight}>
@@ -791,7 +827,9 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
                           </Text>
                         </>
                       ) : (
-                        <Text style={styles.settledSmallLabel}>Settled up</Text>
+                        <Text style={styles.settledSmallLabel}>
+                          {group.debts.length ? `Net balance ${currency(0)}` : 'Settled up'}
+                        </Text>
                       )}
                     </View>
 

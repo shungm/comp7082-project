@@ -18,6 +18,11 @@ export type Category = typeof CATEGORIES[number];
 
 export type SplitType = 'equal' | 'percentage' | 'custom';
 
+export interface SettlementPath {
+  users: string[];
+  cents: number;
+}
+
 export interface Expense {
   id: string;
   title: string;
@@ -30,6 +35,8 @@ export interface Expense {
   personal_amount?: number; // Signed cash movement for the current user.
   split_pending?: number;
   settles_expense_id?: string | null;
+  is_simplified_settlement?: number;
+  settlement_paths?: string | null;
   is_settlement?: number; // 1 if this record is a Settle Up payment, 0 otherwise
   receipt_uri?: string | null; // Save path for photo when scanning a receipt
 }
