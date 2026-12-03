@@ -108,18 +108,22 @@ npm test
 ## Team Responsibilities
 
 * **daeloh:**
+  - Led the app's UI design and frontend development, including the overall visual style, screen layouts, navigation, and reusable components across Home, Expenses, Personal Budget, and Groups.
+  - Built swipeable personal and group dashboards with page indicators, persistent group ordering, and navigation back to the previous dashboard after expense entry (`HomeScreen.tsx`, `App.tsx`, `GroupsScreen.tsx`).
+  - Built the combined expense list with search and filters, and designed the Personal Budget progress chart to reflect group expenses and settlement payments (`DetailsScreen.tsx`, `ExpenseRow.tsx`, `BudgetCard.tsx`).
+  - Added the **Split Later** flow and refined the group settlement interface with expandable expense breakdowns, inline partial payments, and a History view for hidden entries (`AddExpenseScreen.tsx`, `GroupsScreen.tsx`).
   
 * **LeoLi225:**
   - User authentication, registration, and multi-account switching workflows ('LoginScreen.tsx', 'App.tsx')
-  - Group management and detail views, including group creation, adding/removing members, and group reordering ('GroupsScreen.tsx')
-  - Group expense splitting across Equal, Percentage, and Custom modes, plus pairwise balance tracking and manual Settle Up workflows ('AddExpenseScreen.tsx', 'GroupsScreen.tsx')
-  - Expense editing/redo workflows, interactive date dropdown selector, and navigation/UI refinements ('AddExpenseScreen.tsx', 'BottomNavbar.tsx', 'App.tsx')
+  - Group management and detail views, including group creation, adding/removing members, and group reordering (`GroupsScreen.tsx`)
+  - Group expense splitting across Equal, Percentage, and Custom modes, plus pairwise balance tracking and manual Settle Up workflows (`AddExpenseScreen.tsx`, `GroupsScreen.tsx`)
+  - Expense editing/redo workflows, interactive date dropdown selector, and navigation/UI refinements (`AddExpenseScreen.tsx`, `BottomNavbar.tsx`, `App.tsx`)
   
 * **shungm:**
-  - Receipt scanning pipeline: camera capture, image resizing and OCR.space API integration ('useReceiptScanner.ts')
-  - Receipt text parser for total amount detection, merchant or vendor name extraction and category prediction ('receiptParser.ts')
-  - Merchant category addition to database ('database.ts')
-  - Receipt photo storage and display by saving scanned receipt image and an icon for a receipt thumbnail with full-screen preview ('ReceiptIcon.tsx')
+  - Receipt scanning pipeline: camera capture, image resizing and OCR.space API integration (`useReceiptScanner.ts`)
+  - Receipt text parser for total amount detection, merchant or vendor name extraction and category prediction (`receiptParser.ts`)
+  - Merchant category addition to database (`database.ts`)
+  - Receipt photo storage and display by saving scanned receipt image and an icon for a receipt thumbnail with full-screen preview (`ReceiptIcon.tsx`)
   - General application bug fixes
 
 ---
