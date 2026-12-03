@@ -70,6 +70,16 @@ npm test
 
 ---
 
+## Known Limitations
+
+- No receipt format standardization across vendors can sometimes cause inconsistencies when parsing data with OCR
+- Lots of visual noise, poor lighting conditions or poor camera quality can result in OCR not working properly
+- OCR currently only accounts for dollar based currency formats. Receipts using foreign currencies or alternate number formats may not be parsed correctly. For example, countries using comma instead of period as decimal separator (ie: 12,50 instead of 12.50)
+- Receipt data extraction requires internet connection and a valid OCR.space API key
+- Database is currently only stored locally and data is not synchronized across multiple devices
+
+---
+
 ## Tech Stack
 
 - **Frontend:** React Native (`0.88.1`), Expo SDK (`58`), TypeScript (`6.0`)
