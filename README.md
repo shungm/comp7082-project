@@ -55,7 +55,7 @@ Or use tunnel mode on restricted networks (such as BCIT campus Wi-Fi):
 ```bash
 npx expo start -c --tunnel
 ```
-Scan the QR code with **Expo Go** on your phone (or press `a` for Android Emulator / `i` for iOS Simulator).
+Scan the QR code with **Expo Go** on your phone.
 
 ---
 
