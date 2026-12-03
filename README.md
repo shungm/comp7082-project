@@ -113,6 +113,7 @@ npm test
   - Receipt scanning pipeline: camera capture, image resizing and OCR.space API integration ('useReceiptScanner.ts')
   - Receipt text parser for total amount detection, merchant or vendor name extraction and category prediction ('receiptParser.ts')
   - Merchant category addition to database ('database.ts')
+  - Receipt photo storage and display by saving scanned receipt image and an icon for a receipt thumbnail with full-screen preview ('ReceiptIcon.tsx')
   - General application bug fixes
 
 ---
