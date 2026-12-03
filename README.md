@@ -108,7 +108,13 @@ npm test
 ## Team Responsibilities
 
 * **daeloh:**
+  
 * **LeoLi225:**
+  - User authentication, registration, and multi-account switching workflows ('LoginScreen.tsx', 'App.tsx')
+  - Group management and detail views, including group creation, adding/removing members, and group reordering ('GroupsScreen.tsx')
+  - Group expense splitting across Equal, Percentage, and Custom modes, plus pairwise balance tracking and manual Settle Up workflows ('AddExpenseScreen.tsx', 'GroupsScreen.tsx')
+  - Expense editing/redo workflows, interactive date dropdown selector, and navigation/UI refinements ('AddExpenseScreen.tsx', 'BottomNavbar.tsx', 'App.tsx')
+  
 * **shungm:**
   - Receipt scanning pipeline: camera capture, image resizing and OCR.space API integration ('useReceiptScanner.ts')
   - Receipt text parser for total amount detection, merchant or vendor name extraction and category prediction ('receiptParser.ts')
