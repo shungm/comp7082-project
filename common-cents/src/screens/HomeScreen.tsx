@@ -316,7 +316,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                                     ? `+${currency(net)}`
                                     : net < -0.009
                                     ? `-${currency(Math.abs(net))}`
-                                    : 'Settled'}
+                                    : g.debts.length ? `Net balance ${currency(0)}` : 'Settled'}
                                 </Text>
                               </Pressable>
                               {isReorderingGroups && (
@@ -421,7 +421,7 @@ function GroupDashboard({
           </View>
           <View style={styles.summaryDivider} />
           <View style={styles.summaryBox}>
-            <Text style={styles.summaryLabel}>{balance < 0 ? 'You owe' : 'You are owed'}</Text>
+            <Text style={styles.summaryLabel}>{balance === 0 ? 'Your net balance' : balance < 0 ? 'You owe' : 'You are owed'}</Text>
             <Text style={[styles.summaryValue, balance < 0 ? styles.debtAmount : styles.creditAmount]}>
               {currency(Math.abs(balance))}
             </Text>
