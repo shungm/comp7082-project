@@ -20,6 +20,9 @@ import {
   addMemberToGroup,
   removeMemberFromGroup,
   getGroupExpenses,
+  getHiddenBalanceExpenses,
+  hideBalanceExpense,
+  restoreHiddenBalanceExpense,
   settleUpInGroup,
   deleteExpenseFromDB,
 } from '../db/database';
@@ -27,40 +30,71 @@ import { ParsedReceipt } from '../components/receiptParser';
 import { useReceiptScanner } from '../components/useReceiptScanner';
 import { ReceiptIcon } from '../components/ReceiptIcon';
 
-type SettlementTarget = DebtSummary & { expenseId?: string; expenseTitle?: string };
-
 const toCents = (amount: number) => Math.round(amount * 100);
 
-function getExpenseBalances(expenses: GroupExpenseItem[], debt: DebtSummary) {
-  let availableCents = toCents(debt.amount);
-  const paidByExpense = new Map<string, number>();
+function getMyDebts(expenses: GroupExpenseItem[], group: Group, currentUser: string): DebtSummary[] {
+  const memberNames = new Set(group.members.map((member) => member.username));
+  const balances = new Map<string, number>();
 
   for (const expense of expenses) {
-    if (
-      expense.is_settlement === 1 &&
-      expense.settles_expense_id &&
-      expense.paid_by === debt.from &&
-      expense.splits.some((split) => split.username === debt.to)
-    ) {
-      const id = expense.settles_expense_id;
-      paidByExpense.set(id, (paidByExpense.get(id) ?? 0) + toCents(expense.amount));
+    if (expense.split_pending === 1) continue;
+
+    for (const split of expense.splits) {
+      if (expense.paid_by === split.username) continue;
+
+      if (expense.paid_by === currentUser) {
+        const balance = balances.get(split.username) ?? 0;
+        balances.set(split.username, balance + toCents(split.owed_amount));
+      } else if (split.username === currentUser) {
+        const balance = balances.get(expense.paid_by) ?? 0;
+        balances.set(expense.paid_by, balance - toCents(split.owed_amount));
+      }
     }
   }
 
-  // Show oldest recorded expenses first when the group net balance limits attribution.
-  return [...expenses].reverse().flatMap((expense) => {
-    if (expense.is_settlement === 1 || expense.split_pending === 1 || expense.paid_by !== debt.to) {
-      return [];
-    }
+  return Array.from(balances)
+    .filter(([username, cents]) => cents !== 0 && memberNames.has(username))
+    .map(([username, cents]) => ({
+      from: cents > 0 ? username : currentUser,
+      to: cents > 0 ? currentUser : username,
+      amount: Math.abs(cents) / 100,
+    }))
+    .sort((a, b) => b.amount - a.amount || a.from.localeCompare(b.from));
+}
 
-    const split = expense.splits.find((item) => item.username === debt.from);
+function getExpenseBalances(expenses: GroupExpenseItem[], currentUser: string, otherUser: string) {
+  const paidByExpense = new Map<string, number>();
+
+  for (const expense of expenses) {
+    if (expense.is_settlement === 1 && expense.settles_expense_id) {
+      const id = expense.settles_expense_id;
+      const original = expenses.find((item) => item.id === id);
+      if (!original || !expense.splits.some((split) => split.username === original.paid_by)) {
+        continue;
+      }
+      if (
+        (original.paid_by === currentUser && expense.paid_by === otherUser) ||
+        (original.paid_by === otherUser && expense.paid_by === currentUser)
+      ) {
+        paidByExpense.set(id, (paidByExpense.get(id) ?? 0) + toCents(expense.amount));
+      }
+    }
+  }
+
+  // Group expenses are loaded newest first.
+  return expenses.flatMap((expense) => {
+    if (expense.is_settlement === 1 || expense.split_pending === 1) return [];
+
+    const paidByYou = expense.paid_by === currentUser;
+    if (!paidByYou && expense.paid_by !== otherUser) return [];
+
+    const participant = paidByYou ? otherUser : currentUser;
+    const split = expense.splits.find((item) => item.username === participant);
     if (!split) return [];
 
     const paidCents = paidByExpense.get(expense.id) ?? 0;
-    const balanceCents = Math.max(0, toCents(split.owed_amount) - paidCents);
-    const payableCents = Math.min(availableCents, balanceCents);
-    availableCents -= payableCents;
-    return [{ expense, balanceCents, payableCents }];
+    const shareCents = Math.max(0, toCents(split.owed_amount) - paidCents);
+    return [{ expense, paidByYou, shareCents }];
   });
 }
 
@@ -92,13 +126,15 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
   const [isReorderingGroups, setIsReorderingGroups] = useState(false);
 
   const [groupExpenses, setGroupExpenses] = useState<GroupExpenseItem[]>([]);
+  const [hiddenExpenses, setHiddenExpenses] = useState<ReturnType<typeof getHiddenBalanceExpenses>>([]);
   const [showMembersPanel, setShowMembersPanel] = useState(false);
   const [newMemberName, setNewMemberName] = useState('');
 
   // Settle Up modal/panel state
-  const [settleTarget, setSettleTarget] = useState<SettlementTarget | null>(null);
+  const [settleTarget, setSettleTarget] = useState<DebtSummary | null>(null);
   const [settleAmount, setSettleAmount] = useState('');
   const [expandedBalance, setExpandedBalance] = useState<string | null>(null);
+  const [showBalanceHistory, setShowBalanceHistory] = useState(false);
 
   const { scanReceipt, isScanning } = useReceiptScanner((data) => {
     if (selectedGroupId) onReceiptScanned(data, selectedGroupId);
@@ -117,12 +153,30 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
   useEffect(() => {
     if (selectedGroupId) {
       loadSelectedGroupExpenses();
+      setHiddenExpenses(getHiddenBalanceExpenses(currentUser, selectedGroupId));
     } else {
       setGroupExpenses([]);
+      setHiddenExpenses([]);
       setShowMembersPanel(false);
       setSettleTarget(null);
     }
-  }, [selectedGroupId, userGroups]);
+  }, [currentUser, selectedGroupId, userGroups]);
+
+  const updateHiddenExpenses = (otherUsername: string, expenseId: string, restore: boolean) => {
+    if (!selectedGroupId) return;
+
+    try {
+      if (restore) {
+        restoreHiddenBalanceExpense(currentUser, selectedGroupId, otherUsername, expenseId);
+      } else {
+        hideBalanceExpense(currentUser, selectedGroupId, otherUsername, expenseId);
+      }
+      setHiddenExpenses(getHiddenBalanceExpenses(currentUser, selectedGroupId));
+    } catch (error) {
+      console.error('Could not update hidden expenses:', error);
+      Alert.alert('Could not update the list', 'Please try again.');
+    }
+  };
 
   const handleCreateGroup = () => {
     if (!newGroupName.trim()) return;
@@ -177,7 +231,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
     ]);
   };
 
-  const openSettlePanel = (debt: SettlementTarget) => {
+  const openSettlePanel = (debt: DebtSummary) => {
     setSettleTarget(debt);
     setSettleAmount(debt.amount.toFixed(2));
   };
@@ -192,13 +246,10 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
     }
 
     try {
-      const debt = selectedGroup.debts.find(
-        (item) => item.from === settleTarget.from && item.to === settleTarget.to
-      );
-      const limit = debt && settleTarget.expenseId
-        ? getExpenseBalances(getGroupExpenses(selectedGroup.id), debt)
-          .find(({ expense }) => expense.id === settleTarget.expenseId)?.payableCents ?? 0
-        : toCents(debt?.amount ?? 0);
+      const expenses = getGroupExpenses(selectedGroup.id);
+      const debt = getMyDebts(expenses, selectedGroup, currentUser)
+        .find((item) => item.from === settleTarget.from && item.to === settleTarget.to);
+      const limit = toCents(debt?.amount ?? 0);
 
       if (toCents(amount) > limit) {
         Alert.alert('Amount exceeds balance', `The remaining amount is ${currency(limit / 100)}.`);
@@ -209,8 +260,7 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
         selectedGroup.id,
         settleTarget.from,
         settleTarget.to,
-        toCents(amount) / 100,
-        settleTarget.expenseId
+        toCents(amount) / 100
       );
     } catch (error) {
       console.error('Failed to save settlement:', error);
@@ -258,6 +308,8 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
 
   // --- VIEW B: GROUP DETAIL VIEW ---
   if (selectedGroup) {
+    const myDebts = getMyDebts(groupExpenses, selectedGroup, currentUser);
+
     return (
       <KeyboardAvoidingView
         style={styles.container}
@@ -370,48 +422,51 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
           <View style={styles.balanceCard}>
             <Text style={styles.cardSectionLabel}>Balances</Text>
 
-            {selectedGroup.debts.length === 0 ? (
+            {myDebts.length === 0 ? (
               <View style={styles.settledRow}>
                 <Feather name="check-circle" size={18} color="#338760" />
                 <Text style={styles.settledText}>
-                  All settled up in this group!
+                  You have no outstanding balances in this group.
                 </Text>
               </View>
             ) : (
-              selectedGroup.debts.map((debt) => {
-                const isUserDebtor = debt.from === currentUser;
-                const isUserCreditor = debt.to === currentUser;
+              myDebts.map((debt) => {
+                const isOutgoing = debt.from === currentUser;
+                const otherUser = isOutgoing ? debt.to : debt.from;
                 const balanceKey = JSON.stringify([selectedGroup.id, debt.from, debt.to]);
-                const isExpanded = isUserCreditor && expandedBalance === balanceKey;
-                const expenseBalances = isExpanded ? getExpenseBalances(groupExpenses, debt) : [];
-                const hasUnattributedBalance =
-                  expenseBalances.reduce((sum, item) => sum + item.payableCents, 0) < toCents(debt.amount);
+                const isExpanded = expandedBalance === balanceKey;
+                const isSettlingRow =
+                  settleTarget?.from === debt.from && settleTarget.to === debt.to;
+                const expenseBalances = isExpanded ? getExpenseBalances(groupExpenses, currentUser, otherUser) : [];
+                const hiddenIds = new Set(
+                  hiddenExpenses
+                    .filter((item) => item.other_username === otherUser)
+                    .map((item) => item.expense_id)
+                );
+                const visibleExpenses = expenseBalances.filter(({ expense }) => !hiddenIds.has(expense.id));
+                const historyExpenses = expenseBalances.filter(({ expense }) => hiddenIds.has(expense.id));
+                const displayedExpenses = showBalanceHistory ? historyExpenses : visibleExpenses;
+                const includesOtherPayments =
+                  expenseBalances.reduce((sum, item) => sum + (item.paidByYou ? item.shareCents : -item.shareCents), 0) !== toCents(isOutgoing ? -debt.amount : debt.amount);
 
                 return (
                   <View key={balanceKey}>
                     <View style={styles.debtRow}>
                       <Pressable
                         style={styles.balanceLink}
-                        disabled={!isUserCreditor}
-                        accessibilityRole={isUserCreditor ? 'button' : undefined}
-                        accessibilityState={isUserCreditor ? { expanded: isExpanded } : undefined}
-                        accessibilityHint={isUserCreditor ? 'Shows the expenses for this balance' : undefined}
-                        onPress={() => setExpandedBalance(isExpanded ? null : balanceKey)}
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: isExpanded }}
+                        accessibilityHint="Shows the expenses for this balance"
+                        onPress={() => {
+                          setExpandedBalance(isExpanded ? null : balanceKey);
+                          setShowBalanceHistory(false);
+                        }}
                       >
                         <Text style={styles.debtText}>
-                          <Text style={{ fontWeight: '800' }}>
-                            {isUserDebtor ? 'You' : debt.from}
-                          </Text>
-                          {isUserDebtor ? ' owe ' : ' owes '}
-                          <Text style={{ fontWeight: '800' }}>
-                            {isUserCreditor ? 'you' : debt.to}
-                          </Text>
+                          <Text style={{ fontWeight: '800' }}>{isOutgoing ? 'You' : otherUser}</Text>
+                          {isOutgoing ? ` owe ${otherUser}` : ' owes you'}
                         </Text>
-                        <Text style={[
-                          styles.debtAmount,
-                          isUserDebtor && { color: '#D95353' },
-                          isUserCreditor && { color: '#338760' },
-                        ]}>
+                        <Text style={[styles.debtAmount, isOutgoing ? styles.outgoingShare : styles.incomingShare]}>
                           {currency(debt.amount)}
                         </Text>
                       </Pressable>
@@ -422,36 +477,90 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
 
                     {isExpanded && (
                       <View style={styles.expenseBalances}>
-                        {expenseBalances.map(({ expense, balanceCents, payableCents }) => (
+                        <View style={styles.balanceViewTabs}>
+                          {(['Details', 'History'] as const).map((label) => {
+                            const isHistory = label === 'History';
+                            const selected = showBalanceHistory === isHistory;
+
+                            return (
+                              <Pressable
+                                key={label}
+                                accessibilityRole="tab"
+                                accessibilityState={{ selected }}
+                                style={[styles.balanceViewTab, selected && styles.balanceViewTabSelected]}
+                                onPress={() => setShowBalanceHistory(isHistory)}
+                              >
+                                <Text style={[styles.balanceViewLabel, selected && styles.balanceViewLabelSelected]}>
+                                  {isHistory && historyExpenses.length > 0 ? `History (${historyExpenses.length})` : label}
+                                </Text>
+                              </Pressable>
+                            );
+                          })}
+                        </View>
+                        {displayedExpenses.length === 0 && (
+                          <Text style={styles.expenseBalanceNote}>
+                            {showBalanceHistory ? 'No hidden expenses yet.' : 'No expenses to show here.'}
+                          </Text>
+                        )}
+                        {displayedExpenses.map(({ expense, paidByYou, shareCents }) => (
                           <View key={expense.id} style={styles.expenseBalanceRow}>
                             <View style={styles.balanceLink}>
                               <Text style={styles.expenseBalanceTitle}>{expense.title}</Text>
                               <Text style={styles.expenseBalanceNote}>
-                                {balanceCents === 0
-                                  ? 'Settled up'
-                                  : `${currency(balanceCents / 100)} remaining`}
+                                {currency(expense.amount)} · Paid by {paidByYou ? 'you' : expense.paid_by}
                               </Text>
                             </View>
-                            {payableCents > 0 && (
-                              <Pressable
-                                style={styles.settleSmallBtn}
-                                onPress={() => openSettlePanel({
-                                  ...debt,
-                                  amount: payableCents / 100,
-                                  expenseId: expense.id,
-                                  expenseTitle: expense.title,
-                                })}
-                              >
-                                <Text style={styles.settleSmallBtnText}>Settle Up</Text>
-                              </Pressable>
-                            )}
+                            <Text style={[
+                              styles.expenseShare,
+                              shareCents > 0 && (paidByYou ? styles.incomingShare : styles.outgoingShare),
+                            ]}>
+                              {shareCents > 0 ? (paidByYou ? '+' : '−') : ''}
+                              {currency(shareCents / 100)}
+                            </Text>
+                            <Pressable
+                              accessibilityRole="button"
+                              accessibilityLabel={`${showBalanceHistory ? 'Restore' : 'Hide'} ${expense.title}`}
+                              hitSlop={8}
+                              onPress={() => updateHiddenExpenses(otherUser, expense.id, showBalanceHistory)}
+                            >
+                              <Feather name={showBalanceHistory ? 'rotate-ccw' : 'eye-off'} size={16} color={showBalanceHistory ? BLUE : GRAY} />
+                            </Pressable>
                           </View>
                         ))}
-                        {hasUnattributedBalance && (
+                        {!showBalanceHistory && includesOtherPayments && (
                           <Text style={styles.expenseBalanceNote}>
-                            Part of this balance comes from group netting. Use the group Settle Up button for that amount.
+                            The balance above also reflects payments recorded between you and this member.
                           </Text>
                         )}
+                      </View>
+                    )}
+
+                    {isSettlingRow && (
+                      <View style={styles.settleBox}>
+                        <Text style={styles.settleBoxTitle}>
+                          Record Payment: {debt.from} → {debt.to}
+                        </Text>
+                        <View style={styles.settleInputRow}>
+                          <Text style={styles.currencyPrefix}>$</Text>
+                          <TextInput
+                            style={styles.settleInput}
+                            keyboardType="decimal-pad"
+                            value={settleAmount}
+                            onChangeText={setSettleAmount}
+                          />
+                          <Pressable
+                            style={styles.confirmSettleBtn}
+                            onPress={handleConfirmSettle}
+                          >
+                            <Text style={styles.confirmSettleText}>Confirm</Text>
+                          </Pressable>
+                          <Pressable
+                            style={styles.cancelSettleBtn}
+                            onPress={() => setSettleTarget(null)}
+                          >
+                            <Feather name="x" size={18} color={GRAY} />
+                          </Pressable>
+                        </View>
                       </View>
                     )}
                   </View>
@@ -459,35 +568,6 @@ export const GroupsScreen: React.FC<GroupsScreenProps> = ({
               })
             )}
 
-            {/* Inline Settle Up Confirmation Box */}
-            {settleTarget && (
-              <View style={styles.settleBox}>
-                <Text style={styles.settleBoxTitle}>
-                  {settleTarget.expenseTitle ?? 'Record Payment'}: {settleTarget.from} → {settleTarget.to}
-                </Text>
-                <View style={styles.settleInputRow}>
-                  <Text style={styles.currencyPrefix}>$</Text>
-                  <TextInput
-                    style={styles.settleInput}
-                    keyboardType="decimal-pad"
-                    value={settleAmount}
-                    onChangeText={setSettleAmount}
-                  />
-                  <Pressable
-                    style={styles.confirmSettleBtn}
-                    onPress={handleConfirmSettle}
-                  >
-                    <Text style={styles.confirmSettleText}>Confirm</Text>
-                  </Pressable>
-                  <Pressable
-                    style={styles.cancelSettleBtn}
-                    onPress={() => setSettleTarget(null)}
-                  >
-                    <Feather name="x" size={18} color={GRAY} />
-                  </Pressable>
-                </View>
-              </View>
-            )}
           </View>
 
           {/* Group Expenses List */}
@@ -769,6 +849,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
+  balanceViewTabs: { flexDirection: 'row', gap: 8 },
+  balanceViewTab: { borderRadius: 8, paddingHorizontal: 10, paddingVertical: 7 },
+  balanceViewTabSelected: { backgroundColor: '#E8F0FF' },
+  balanceViewLabel: { color: GRAY, fontSize: 13, fontWeight: '600' },
+  balanceViewLabelSelected: { color: BLUE },
+  expenseShare: { fontSize: 14, fontWeight: '700', color: GRAY },
+  incomingShare: { color: '#338760' },
+  outgoingShare: { color: '#D95353' },
   expenseBalanceTitle: { color: DARK, fontSize: 14, fontWeight: '600' },
   expenseBalanceNote: { color: GRAY, fontSize: 13, marginTop: 4 },
   container: { flex: 1 },

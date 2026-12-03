@@ -97,6 +97,9 @@ function MainApp() {
       lastHomePage.current = 'overview';
       setHomeResetVersion((version) => version + 1);
     }
+    if (destination === 'groups') {
+      setActiveGroupId(null);
+    }
     navigate(destination);
   };
 
