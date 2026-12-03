@@ -11,8 +11,11 @@ CommonCents combines personal monthly budget tracking with shared group expense 
 ## Features
 
 - **Group Dashboard & Debt Simplification**: Create shared expense groups, manage members, split expenses (Equal, Percentage, Custom, or Split Later), minimize group transactions (`simplifyDebts`), and record full or per-expense settlements.
+  
 - **Personal Budgeting Dashboard**: Track monthly spending against a customizable CAD budget with visual progress indicators, category breakdowns, and keyword/scope filters.
+  
 - **Receipt Scanning & Photo Storage**: Capture receipt photos via camera, extract merchant name, total amount, and category via OCR.space (`receiptParser`), remember custom merchant categories, and store receipt images locally.
+  
 - **Expense Editing & Multi-Account Support**: Edit or delete existing personal and group expenses, reorder group dashboards, and switch between user accounts.
 
 ---
@@ -32,7 +35,7 @@ CommonCents combines personal monthly budget tracking with shared group expense 
 git clone https://github.com/shungm/comp7082-project.git
 ```
 ```
-cd comp7082-project/common-cents
+cd common-cents
 ```
 ```
 npm install
