@@ -223,7 +223,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </Pressable>
 
                       <Pressable
-                        style={styles.addButton}
+                        style={[styles.addButton, styles.actionButton]}
                         onPress={() => onNavigate('add')}
                       >
                         <Feather name="plus" size={19} color="#FFFFFF" />
@@ -603,8 +603,8 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   scanText: { color: '#FFFFFF', fontSize: 13, fontWeight: '700' },
+  actionButton: { flex: 1 },
   addButton: {
-    flex: 1,
     flexDirection: 'row',
     gap: 6,
     alignItems: 'center',

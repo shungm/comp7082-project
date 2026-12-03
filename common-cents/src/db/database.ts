@@ -40,6 +40,14 @@ export const initDatabase = () => {
       PRIMARY KEY (username, group_id)
     );
 
+    CREATE TABLE IF NOT EXISTS hidden_balance_expenses (
+      username TEXT NOT NULL,
+      group_id TEXT NOT NULL,
+      other_username TEXT NOT NULL,
+      expense_id TEXT NOT NULL,
+      PRIMARY KEY (username, group_id, other_username, expense_id)
+    );
+
     CREATE TABLE IF NOT EXISTS expenses (
       id TEXT PRIMARY KEY,
       title TEXT NOT NULL,
@@ -340,6 +348,36 @@ export const getExpensesForUser = (username: string): Expense[] => {
         ))
      ORDER BY e.id DESC`,
     [username, username, username, username]
+  );
+};
+
+export const getHiddenBalanceExpenses = (username: string, groupId: string) =>
+  db.getAllSync<{ other_username: string; expense_id: string }>(
+    'SELECT other_username, expense_id FROM hidden_balance_expenses WHERE username = ? AND group_id = ?',
+    [username, groupId]
+  );
+
+export const hideBalanceExpense = (
+  username: string,
+  groupId: string,
+  otherUsername: string,
+  expenseId: string
+) => {
+  db.runSync(
+    'INSERT OR IGNORE INTO hidden_balance_expenses (username, group_id, other_username, expense_id) VALUES (?, ?, ?, ?)',
+    [username, groupId, otherUsername, expenseId]
+  );
+};
+
+export const restoreHiddenBalanceExpense = (
+  username: string,
+  groupId: string,
+  otherUsername: string,
+  expenseId: string
+) => {
+  db.runSync(
+    'DELETE FROM hidden_balance_expenses WHERE username = ? AND group_id = ? AND other_username = ? AND expense_id = ?',
+    [username, groupId, otherUsername, expenseId]
   );
 };
 
