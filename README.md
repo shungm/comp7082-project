@@ -102,7 +102,32 @@ npm test
     - Parse each line on a receipt for an itemized list instead of just extracting the merchant and total
     - Scan and extract date from receipt so user doesn't have to manually choose date
     - Support more receipt formats or currencies
+      
+---
 
+## Team Responsibilities
+
+* **daeloh:**
+* **LeoLi225:**
+* **shungm:**
+  - Receipt scanning pipeline: camera capture, image resizing and OCR.space API integration ('useReceiptScanner.ts')
+  - Receipt text parser for total amount detection, merchant or vendor name extraction and category prediction ('receiptParser.ts')
+  - Merchant category addition to database ('database.ts')
+  - General application bug fixes
+
+---
+
+## Code Review Summary and Decisions
+* **Code Review Process:**
+  - After every Sprint, we would walkthrough what each member implemented right before merging our branches to main. This was done either on Discord/voice chat or during our assigned lab period.
+  - Demoing application to each other resulting in revealing edge-cases and feedback
+  - Because code reviews were discussed in-person or via Discord, any feedback, edge-case checks and code adjustments were resolved directly in the code before merging rather than recorded through Git pull requests
+  - When merging to main, any code conflicts were resolved together through code walkthroughs
+  
+* **Key changes:**
+  - Pivoting from Firebase to a local database, and switching from Google ML Kit to OCR.space for streamlined development process due to time constraints.
+  - Following mid-project code reviews, non-core features were pushed back so team could focus on features for our minimum viable product
+    
 ---
 
 ## Team Authors
