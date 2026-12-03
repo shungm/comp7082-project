@@ -90,6 +90,21 @@ npm test
 
 ---
 
+## Future Improvements
+
+- **Security and Privacy:**
+    - Use on-device OCR (ex: ML Kit) so receipt data never leave local devices
+    - Hash user passwords or migrate to proper authentication service
+- **Data synchronization:**
+    - Use invitation links or QR codes to share group dashboard instead of making users manually enter usernames
+    - Possibly store database on the cloud instead of local database
+- **Receipt Scanning:**
+    - Parse each line on a receipt for an itemized list instead of just extracting the merchant and total
+    - Scan and extract date from receipt so user doesn't have to manually choose date
+    - Support more receipt formats or currencies
+
+---
+
 ## Team Authors
 
 - Dael Oh
